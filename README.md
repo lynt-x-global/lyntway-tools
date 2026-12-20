@@ -1,8 +1,31 @@
 # Lyntway tools
 
+[![CI](https://github.com/lynt-x-global/lyntway-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/lynt-x-global/lyntway-tools/actions/workflows/ci.yml)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+
 Four command-line tools, and the packages behind them. No third-party
 dependencies — the whole module is standard library, so what goes into the
 tool that checks receipts can be read in an afternoon.
+
+## See it work in 60 seconds, with no account
+
+A receipt is a signed record of what happened to one AI call. Get one, check
+it on your own machine, then change who it says made the call and watch it fail:
+
+```bash
+brew install lynt-x-global/lyntway/lyntway          # or a binary from Releases
+
+curl -s -X POST https://lyntway.com/v1/demo -H 'content-type: application/json' \
+  -d '{"content":"email jane.doe@example.com, card 4242 4242 4242 4242"}' | jq .receipt > receipt.json
+curl -s https://lyntway.com/.well-known/lyntway-keys.json > keys.json
+
+lyntway-verify -keys keys.json receipt.json         # VERIFIED, and what was found
+jq '.actor.id = "someone-else"' receipt.json > altered.json
+lyntway-verify -keys keys.json altered.json         # NOT VERIFIED: signature verification failed
+```
+
+Offline, with nothing to install but the verifier, the same check runs on
+the sample in [examples/](examples/).
 
 | Tool | What it does | Needs an account |
 |---|---|---|
@@ -17,9 +40,9 @@ tool that checks receipts can be read in an afternoon.
 brew install lynt-x-global/lyntway/lyntway
 ```
 
-Or download a build for your platform from
-[releases](https://github.com/lynt-x-global/lyntway-tools/releases) and put
-the three binaries on your `PATH`.
+Or with npm, `npm install -g lyntway`, or download a build for your
+platform from [releases](https://github.com/lynt-x-global/lyntway-tools/releases)
+and put the four binaries on your `PATH`.
 
 ## Start here
 
@@ -259,7 +282,9 @@ Every change it makes is `lyntway keys migrate` or `lyntway init`, so
 
 ## Checking a receipt
 
-This is the part that matters, and it works without us:
+This is the part that matters. A receipt is checked on your own machine,
+against the issuer's published keys, with no account and no call to the
+issuer:
 
 ```bash
 lyntway-verify -keys keys.json receipt.json
@@ -321,7 +346,7 @@ Fleet installs for RMM tools are in [scripts/agent](scripts/agent/).
 ## Python: the SDK and the LiteLLM callback
 
 ```bash
-pip install "lyntway @ git+https://github.com/lynt-x-global/lyntway-tools#subdirectory=python"
+pip install lyntway
 ```
 
 The SDK verifies receipts in Python, and carries the LiteLLM callback:

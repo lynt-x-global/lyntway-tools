@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"os"
@@ -295,8 +297,34 @@ func TestATruncatedStreamIsReportedAsCut(t *testing.T) {
 	// And a complete receipt must not pick it up.
 	r, res = signedReceipt(t, nil)
 	text = captureStdout(t, func() { report(false, res, r, nil) })
-	if strings.Contains(text, truncatedWarning) {
+	if strings.Contains(text, truncatedWarning) || strings.Contains(text, endedEarlyWarning) {
 		t.Errorf("a complete receipt was reported as cut:\n%s", text)
+	}
+
+	// A stream that ended because it could not be read to its end — the
+	// connection dropped, a line was too long — is truncated too, and no
+	// policy cut it: nothing was refused, so its decision is not block.
+	// The verifier said "cut by policy" all the same, which told whoever
+	// read the receipt that a customer's policy had stopped a reply their
+	// provider had simply failed to finish.
+	r, res = signedReceipt(t, func(r *receipt.Receipt) {
+		r.Governance.Decision = receipt.DecisionLogOnly
+		r.Governance.Findings = []receipt.Finding{{Class: "pii.email", Count: 1, Decision: receipt.DecisionLogOnly}}
+		r.Content.OutputDigest = r.Content.InputDigest
+		r.Content.Truncated = true
+	})
+	text = captureStdout(t, func() { report(false, res, r, nil) })
+	if !strings.Contains(text, "! "+endedEarlyWarning) || strings.Contains(text, truncatedWarning) {
+		t.Errorf("a stream no policy cut is not reported as that:\n%s", text)
+	}
+	raw = captureStdout(t, func() { report(true, res, r, nil) })
+	out = output{}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(out.Warnings, "\n")
+	if !out.Truncated || !strings.Contains(joined, endedEarlyWarning) || strings.Contains(joined, truncatedWarning) {
+		t.Errorf("JSON output: truncated %v, warnings %q", out.Truncated, out.Warnings)
 	}
 }
 
@@ -335,6 +363,29 @@ func TestAReleasedHoldNamesWhoApprovedIt(t *testing.T) {
 	}
 }
 
+// A finding carries the name of what made it when that was a model, and the
+// receipt's own documentation says presenting the two kinds identically
+// overstates one of them. The text report did exactly that: found by the
+// launch acceptance walk, where a name the model tier picked out was printed
+// in the same words as a card number that passed Luhn.
+func TestAModelsFindingIsNotPrintedAsARules(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	r, res := signedReceipt(t, func(r *receipt.Receipt) {
+		r.Governance.Findings = []receipt.Finding{
+			{Class: "pci.card_number", Count: 1, Decision: receipt.DecisionTokenize},
+			{Class: "pii.person_name", Count: 2, Decision: receipt.DecisionTokenize, Detector: "analyzer/gliner-x"},
+		}
+	})
+
+	text := captureStdout(t, func() { report(false, res, r, nil) })
+	if !strings.Contains(text, "(pii.person_name) ×2 → tokenize [a model's finding, not a rule's: analyzer/gliner-x]") {
+		t.Errorf("the report does not say a model made the name finding:\n%s", text)
+	}
+	if strings.Contains(text, "(pci.card_number) ×1 → tokenize [") {
+		t.Errorf("a rule's finding was attributed to a model:\n%s", text)
+	}
+}
+
 // -keys takes a file and the help names a URL to get one from, so people
 // paste the URL. os.ReadFile then reported it as a bad filename — on
 // Windows, "The filename, directory name, or volume label syntax is
@@ -360,5 +411,64 @@ func TestAURLPassedToKeysIsExplained(t *testing.T) {
 		t.Error("a missing file was accepted")
 	} else if strings.Contains(err.Error(), "not a URL") {
 		t.Errorf("a plain path was mistaken for a URL: %v", err)
+	}
+}
+
+// Handed something that is not a receipt, the tool says it is not verified
+// and nothing else. It used to add "nothing is wrong with the receipt" under
+// "no signature present", because every field of a non-receipt is one this
+// build does not know; the public-repo audit of 20 December 2026 caught it.
+func TestANonReceiptIsNotCalledSound(t *testing.T) {
+	var code int
+	text := captureStdout(t, func() {
+		code = verifyOne([]byte(`{"hello":"world"}`), receipt.StaticKeyResolver{}, receipt.VerifyOptions{}, false, nil, "")
+	})
+	if code == 0 {
+		t.Fatalf("a non-receipt verified:\n%s", text)
+	}
+	if strings.Contains(text, "nothing is wrong") {
+		t.Errorf("a non-receipt was called sound:\n%s", text)
+	}
+}
+
+// The sample a newcomer runs first, shipped in the public repository as
+// examples/: it must verify as shipped, and fail once a byte changes. If it
+// ever stops verifying, the first thing a stranger tries says the product
+// does not work.
+func TestTheShippedExampleVerifiesAndATamperedCopyDoesNot(t *testing.T) {
+	// The key comes from the interop vectors, which the public repository
+	// also carries; the keys.json a newcomer uses is written from them at
+	// publish time (scripts/mirror-tools.sh). Not kept as a file here: a
+	// key-shaped value in a JSON file fails the secret scan on every branch,
+	// public key or not.
+	vectors, err := os.ReadFile("../../testdata/interop/receipts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		KeyID     string `json:"keyId"`
+		PublicKey string `json:"publicKey"`
+	}
+	if err := json.Unmarshal(vectors, &v); err != nil || v.KeyID == "" {
+		t.Fatalf("interop vectors: %v", err)
+	}
+	pub, err := base64.StdEncoding.DecodeString(v.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := receipt.StaticKeyResolver{v.KeyID: ed25519.PublicKey(pub)}
+	data, err := os.ReadFile("../../testdata/examples/receipt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receipt.VerifyJSON(data, resolver, receipt.VerifyOptions{}); err != nil {
+		t.Fatalf("the shipped example does not verify: %v", err)
+	}
+	tampered := bytes.Replace(data, []byte("api.anthropic.com"), []byte("api.anthropic.org"), 1)
+	if bytes.Equal(tampered, data) {
+		t.Fatal("the tamper did not change anything")
+	}
+	if _, err := receipt.VerifyJSON(tampered, resolver, receipt.VerifyOptions{}); err == nil {
+		t.Error("a tampered copy of the example verified")
 	}
 }

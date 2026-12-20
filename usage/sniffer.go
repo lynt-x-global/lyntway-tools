@@ -90,6 +90,9 @@ func (u *Sniffer) consumeLine() {
 	if seen.Output > u.usage.Output {
 		u.usage.Output = seen.Output
 	}
+	u.usage.CachedInput = max(u.usage.CachedInput, seen.CachedInput)
+	u.usage.CacheRead = max(u.usage.CacheRead, seen.CacheRead)
+	u.usage.CacheWrite = max(u.usage.CacheWrite, seen.CacheWrite)
 }
 
 // Model is the model the stream said answered, or empty when it named

@@ -504,6 +504,335 @@
       "version": "lyntway-receipt/1"
     }
   ],
+  "reported": {
+    "comment": "Receipts for traffic the issuer did not see: a device reported it. governance.decision is the issuer's decision about the report (allow), and evidence.reported is what the device says it did. Every verifier must return the reported block beside the decision and never in place of it, with the warning below word for word; the observed receipt is the control and must gain neither.",
+    "expect": [
+      {
+        "id": "rcpt_interop_reported_tokenize",
+        "decision": "allow",
+        "provenance": "attested",
+        "reported": {
+          "decision": "tokenize",
+          "findings": [
+            {
+              "class": "pci.card_number",
+              "count": 1,
+              "decision": "tokenize"
+            }
+          ]
+        },
+        "warning": "the decision is the issuer's own, about the report it was sent and not about what the report describes: lyntway-proxy reported that it decided \"tokenize\" (pci.card_number ×1 → tokenize), which the issuer recorded and did not observe"
+      },
+      {
+        "id": "rcpt_interop_reported_block",
+        "decision": "allow",
+        "provenance": "attested",
+        "reported": {
+          "decision": "block",
+          "findings": [
+            {
+              "class": "secrets.api_key",
+              "count": 2,
+              "decision": "block"
+            },
+            {
+              "class": "pii.email",
+              "count": 3,
+              "decision": "log_only"
+            }
+          ]
+        },
+        "warning": "the decision is the issuer's own, about the report it was sent and not about what the report describes: lyntway-proxy reported that it decided \"block\" (secrets.api_key ×2 → block, pii.email ×3 → log_only), which the issuer recorded and did not observe"
+      },
+      {
+        "id": "rcpt_interop_reported_nothing",
+        "decision": "allow",
+        "provenance": "attested",
+        "reported": null,
+        "warning": "the decision is the issuer's own, about the report it was sent and not about what the report describes: lyntway-proxy reported no decision, so nothing here says what was done"
+      },
+      {
+        "id": "rcpt_interop_reported_observed",
+        "decision": "tokenize",
+        "provenance": "observed",
+        "reported": null,
+        "warning": null
+      }
+    ],
+    "keyId": "interop-reported-key-1",
+    "publicKey": "/S3M4Z45FvPYc6P5C8BzzoxjAIsUb0i1y5Pfpq9YVGI=",
+    "receipts": [
+      {
+        "version": "lyntway-receipt/1",
+        "id": "rcpt_interop_reported_tokenize",
+        "issued_at": "2026-12-10T09:00:00Z",
+        "issuer": {
+          "key_id": "interop-reported-key-1",
+          "name": "Lyntway"
+        },
+        "chain": {
+          "id": "interop/rcpt_interop_reported_tokenize",
+          "seq": 0,
+          "prev_hash": ""
+        },
+        "action": {
+          "surface": "model",
+          "direction": "request",
+          "method": "reported by lyntway-proxy",
+          "target": "llama3.2",
+          "destination": "127.0.0.1:11434"
+        },
+        "actor": {
+          "type": "agent",
+          "id": "dev-laptop",
+          "source": "none",
+          "verified": false
+        },
+        "content": {
+          "algorithm": "sha-256",
+          "input_digest": "5bb8a2e5e089c3bb173ed1b79deaae01f1897e9eb4478dbb889e7a7f255ef0d0",
+          "output_digest": "5bb8a2e5e089c3bb173ed1b79deaae01f1897e9eb4478dbb889e7a7f255ef0d0",
+          "bytes": 71,
+          "subject": "telemetry"
+        },
+        "governance": {
+          "mode": "full",
+          "decision": "allow",
+          "detector": {
+            "engine": "lyntway-detect",
+            "engine_version": "1.4.2",
+            "ruleset_version": "core-2026.10.07a",
+            "health": "healthy"
+          },
+          "policy": {
+            "id": "pol_default",
+            "version": "1"
+          }
+        },
+        "evidence": {
+          "provenance": "attested",
+          "vantage": "lyntway-proxy",
+          "reported": {
+            "decision": "tokenize",
+            "findings": [
+              {
+                "class": "pci.card_number",
+                "count": 1,
+                "decision": "tokenize"
+              }
+            ]
+          }
+        },
+        "signature": {
+          "algorithm": "ed25519",
+          "key_id": "interop-reported-key-1",
+          "canonicalization": "jcs",
+          "value": "FCI9XRKEF96MVAlJtdikA+bKYJgu2uDaSfGhaVd5RCznhi3QQvqlHskB4vyk6Ra3DWWXbbeWFKwlGiH6l8pUBA=="
+        }
+      },
+      {
+        "version": "lyntway-receipt/1",
+        "id": "rcpt_interop_reported_block",
+        "issued_at": "2026-12-10T09:00:00Z",
+        "issuer": {
+          "key_id": "interop-reported-key-1",
+          "name": "Lyntway"
+        },
+        "chain": {
+          "id": "interop/rcpt_interop_reported_block",
+          "seq": 0,
+          "prev_hash": ""
+        },
+        "action": {
+          "surface": "model",
+          "direction": "request",
+          "method": "reported by lyntway-proxy",
+          "target": "llama3.2",
+          "destination": "127.0.0.1:11434"
+        },
+        "actor": {
+          "type": "agent",
+          "id": "dev-laptop",
+          "source": "none",
+          "verified": false
+        },
+        "content": {
+          "algorithm": "sha-256",
+          "input_digest": "4bca5f1766bad588615ca7d30da1524a10f766d4f1c79a49a392d169b671bea8",
+          "output_digest": "4bca5f1766bad588615ca7d30da1524a10f766d4f1c79a49a392d169b671bea8",
+          "bytes": 68,
+          "subject": "telemetry"
+        },
+        "governance": {
+          "mode": "full",
+          "decision": "allow",
+          "detector": {
+            "engine": "lyntway-detect",
+            "engine_version": "1.4.2",
+            "ruleset_version": "core-2026.10.07a",
+            "health": "healthy"
+          },
+          "policy": {
+            "id": "pol_default",
+            "version": "1"
+          }
+        },
+        "evidence": {
+          "provenance": "attested",
+          "vantage": "lyntway-proxy",
+          "reported": {
+            "decision": "block",
+            "findings": [
+              {
+                "class": "secrets.api_key",
+                "count": 2,
+                "decision": "block"
+              },
+              {
+                "class": "pii.email",
+                "count": 3,
+                "decision": "log_only"
+              }
+            ]
+          }
+        },
+        "signature": {
+          "algorithm": "ed25519",
+          "key_id": "interop-reported-key-1",
+          "canonicalization": "jcs",
+          "value": "lnTWQh3qAucvB5DFaj+KryR61WwG1B2baWslkYhN9sAIjob2Bcvcp5fVAi5GOZWHb6YW0YnQbGpDT0zKKHS2BA=="
+        }
+      },
+      {
+        "version": "lyntway-receipt/1",
+        "id": "rcpt_interop_reported_nothing",
+        "issued_at": "2026-12-10T09:00:00Z",
+        "issuer": {
+          "key_id": "interop-reported-key-1",
+          "name": "Lyntway"
+        },
+        "chain": {
+          "id": "interop/rcpt_interop_reported_nothing",
+          "seq": 0,
+          "prev_hash": ""
+        },
+        "action": {
+          "surface": "model",
+          "direction": "request",
+          "method": "reported by lyntway-proxy",
+          "target": "llama3.2",
+          "destination": "127.0.0.1:11434"
+        },
+        "actor": {
+          "type": "agent",
+          "id": "dev-laptop",
+          "source": "none",
+          "verified": false
+        },
+        "content": {
+          "algorithm": "sha-256",
+          "input_digest": "3c8fdd15d67e58330b56440e6cddd2ecf3dcc91b6016291a69b93732c94ecb9d",
+          "output_digest": "3c8fdd15d67e58330b56440e6cddd2ecf3dcc91b6016291a69b93732c94ecb9d",
+          "bytes": 70,
+          "subject": "telemetry"
+        },
+        "governance": {
+          "mode": "full",
+          "decision": "allow",
+          "detector": {
+            "engine": "lyntway-detect",
+            "engine_version": "1.4.2",
+            "ruleset_version": "core-2026.10.07a",
+            "health": "healthy"
+          },
+          "policy": {
+            "id": "pol_default",
+            "version": "1"
+          }
+        },
+        "evidence": {
+          "provenance": "attested",
+          "vantage": "lyntway-proxy"
+        },
+        "signature": {
+          "algorithm": "ed25519",
+          "key_id": "interop-reported-key-1",
+          "canonicalization": "jcs",
+          "value": "kR8yAIP2cJiVXRhY1z3e9Tx3aGv19Zi2HosJzVrGWQkWUoYjaI92WLqQunDMxs6PORPv0Osj3aM2ISnFTXkACQ=="
+        }
+      },
+      {
+        "version": "lyntway-receipt/1",
+        "id": "rcpt_interop_reported_observed",
+        "issued_at": "2026-12-10T09:00:00Z",
+        "issuer": {
+          "key_id": "interop-reported-key-1",
+          "name": "Lyntway"
+        },
+        "chain": {
+          "id": "interop/rcpt_interop_reported_observed",
+          "seq": 0,
+          "prev_hash": ""
+        },
+        "action": {
+          "surface": "model",
+          "direction": "request",
+          "method": "POST /v1/chat/completions",
+          "target": "llama3.2",
+          "destination": "api.openai.com"
+        },
+        "actor": {
+          "type": "agent",
+          "id": "dev-laptop",
+          "source": "none",
+          "verified": false
+        },
+        "content": {
+          "algorithm": "sha-256",
+          "input_digest": "0f1f05e3ec1874425aefa2ffd979af721141d8cbd65ac80e5b3438ee30dab0eb",
+          "output_digest": "a3299e9dc29c84a34452677e501a3a20c0a6d390d326a34ecbf666d0aeda879e",
+          "bytes": 71
+        },
+        "governance": {
+          "mode": "full",
+          "decision": "tokenize",
+          "findings": [
+            {
+              "class": "pci.card_number",
+              "count": 1,
+              "decision": "tokenize"
+            }
+          ],
+          "detector": {
+            "engine": "lyntway-detect",
+            "engine_version": "1.4.2",
+            "ruleset_version": "core-2026.10.07a",
+            "health": "healthy"
+          },
+          "policy": {
+            "id": "pol_default",
+            "version": "1"
+          }
+        },
+        "evidence": {
+          "provenance": "observed",
+          "vantage": "gateway"
+        },
+        "signature": {
+          "algorithm": "ed25519",
+          "key_id": "interop-reported-key-1",
+          "canonicalization": "jcs",
+          "value": "PzJ+FMLlywpSW9+cRwv33pgFVapSet6STzfhQQlkjVbPWr6dvH+GVbGRPHDxxIXO4KUYtdKwbkQE3zPlT7rUCg=="
+        }
+      }
+    ],
+    "signingInputs": [
+      "{\"action\":{\"destination\":\"127.0.0.1:11434\",\"direction\":\"request\",\"method\":\"reported by lyntway-proxy\",\"surface\":\"model\",\"target\":\"llama3.2\"},\"actor\":{\"id\":\"dev-laptop\",\"source\":\"none\",\"type\":\"agent\",\"verified\":false},\"chain\":{\"id\":\"interop/rcpt_interop_reported_tokenize\",\"prev_hash\":\"\",\"seq\":0},\"content\":{\"algorithm\":\"sha-256\",\"bytes\":71,\"input_digest\":\"5bb8a2e5e089c3bb173ed1b79deaae01f1897e9eb4478dbb889e7a7f255ef0d0\",\"output_digest\":\"5bb8a2e5e089c3bb173ed1b79deaae01f1897e9eb4478dbb889e7a7f255ef0d0\",\"subject\":\"telemetry\"},\"evidence\":{\"provenance\":\"attested\",\"reported\":{\"decision\":\"tokenize\",\"findings\":[{\"class\":\"pci.card_number\",\"count\":1,\"decision\":\"tokenize\"}]},\"vantage\":\"lyntway-proxy\"},\"governance\":{\"decision\":\"allow\",\"detector\":{\"engine\":\"lyntway-detect\",\"engine_version\":\"1.4.2\",\"health\":\"healthy\",\"ruleset_version\":\"core-2026.10.07a\"},\"mode\":\"full\",\"policy\":{\"id\":\"pol_default\",\"version\":\"1\"}},\"id\":\"rcpt_interop_reported_tokenize\",\"issued_at\":\"2026-12-10T09:00:00Z\",\"issuer\":{\"key_id\":\"interop-reported-key-1\",\"name\":\"Lyntway\"},\"version\":\"lyntway-receipt/1\"}",
+      "{\"action\":{\"destination\":\"127.0.0.1:11434\",\"direction\":\"request\",\"method\":\"reported by lyntway-proxy\",\"surface\":\"model\",\"target\":\"llama3.2\"},\"actor\":{\"id\":\"dev-laptop\",\"source\":\"none\",\"type\":\"agent\",\"verified\":false},\"chain\":{\"id\":\"interop/rcpt_interop_reported_block\",\"prev_hash\":\"\",\"seq\":0},\"content\":{\"algorithm\":\"sha-256\",\"bytes\":68,\"input_digest\":\"4bca5f1766bad588615ca7d30da1524a10f766d4f1c79a49a392d169b671bea8\",\"output_digest\":\"4bca5f1766bad588615ca7d30da1524a10f766d4f1c79a49a392d169b671bea8\",\"subject\":\"telemetry\"},\"evidence\":{\"provenance\":\"attested\",\"reported\":{\"decision\":\"block\",\"findings\":[{\"class\":\"secrets.api_key\",\"count\":2,\"decision\":\"block\"},{\"class\":\"pii.email\",\"count\":3,\"decision\":\"log_only\"}]},\"vantage\":\"lyntway-proxy\"},\"governance\":{\"decision\":\"allow\",\"detector\":{\"engine\":\"lyntway-detect\",\"engine_version\":\"1.4.2\",\"health\":\"healthy\",\"ruleset_version\":\"core-2026.10.07a\"},\"mode\":\"full\",\"policy\":{\"id\":\"pol_default\",\"version\":\"1\"}},\"id\":\"rcpt_interop_reported_block\",\"issued_at\":\"2026-12-10T09:00:00Z\",\"issuer\":{\"key_id\":\"interop-reported-key-1\",\"name\":\"Lyntway\"},\"version\":\"lyntway-receipt/1\"}",
+      "{\"action\":{\"destination\":\"127.0.0.1:11434\",\"direction\":\"request\",\"method\":\"reported by lyntway-proxy\",\"surface\":\"model\",\"target\":\"llama3.2\"},\"actor\":{\"id\":\"dev-laptop\",\"source\":\"none\",\"type\":\"agent\",\"verified\":false},\"chain\":{\"id\":\"interop/rcpt_interop_reported_nothing\",\"prev_hash\":\"\",\"seq\":0},\"content\":{\"algorithm\":\"sha-256\",\"bytes\":70,\"input_digest\":\"3c8fdd15d67e58330b56440e6cddd2ecf3dcc91b6016291a69b93732c94ecb9d\",\"output_digest\":\"3c8fdd15d67e58330b56440e6cddd2ecf3dcc91b6016291a69b93732c94ecb9d\",\"subject\":\"telemetry\"},\"evidence\":{\"provenance\":\"attested\",\"vantage\":\"lyntway-proxy\"},\"governance\":{\"decision\":\"allow\",\"detector\":{\"engine\":\"lyntway-detect\",\"engine_version\":\"1.4.2\",\"health\":\"healthy\",\"ruleset_version\":\"core-2026.10.07a\"},\"mode\":\"full\",\"policy\":{\"id\":\"pol_default\",\"version\":\"1\"}},\"id\":\"rcpt_interop_reported_nothing\",\"issued_at\":\"2026-12-10T09:00:00Z\",\"issuer\":{\"key_id\":\"interop-reported-key-1\",\"name\":\"Lyntway\"},\"version\":\"lyntway-receipt/1\"}",
+      "{\"action\":{\"destination\":\"api.openai.com\",\"direction\":\"request\",\"method\":\"POST /v1/chat/completions\",\"surface\":\"model\",\"target\":\"llama3.2\"},\"actor\":{\"id\":\"dev-laptop\",\"source\":\"none\",\"type\":\"agent\",\"verified\":false},\"chain\":{\"id\":\"interop/rcpt_interop_reported_observed\",\"prev_hash\":\"\",\"seq\":0},\"content\":{\"algorithm\":\"sha-256\",\"bytes\":71,\"input_digest\":\"0f1f05e3ec1874425aefa2ffd979af721141d8cbd65ac80e5b3438ee30dab0eb\",\"output_digest\":\"a3299e9dc29c84a34452677e501a3a20c0a6d390d326a34ecbf666d0aeda879e\"},\"evidence\":{\"provenance\":\"observed\",\"vantage\":\"gateway\"},\"governance\":{\"decision\":\"tokenize\",\"detector\":{\"engine\":\"lyntway-detect\",\"engine_version\":\"1.4.2\",\"health\":\"healthy\",\"ruleset_version\":\"core-2026.10.07a\"},\"findings\":[{\"class\":\"pci.card_number\",\"count\":1,\"decision\":\"tokenize\"}],\"mode\":\"full\",\"policy\":{\"id\":\"pol_default\",\"version\":\"1\"}},\"id\":\"rcpt_interop_reported_observed\",\"issued_at\":\"2026-12-10T09:00:00Z\",\"issuer\":{\"key_id\":\"interop-reported-key-1\",\"name\":\"Lyntway\"},\"version\":\"lyntway-receipt/1\"}"
+    ]
+  },
   "signingInputs": [
     "{\"action\":{\"destination\":\"api.anthropic.com\",\"direction\":\"request\",\"method\":\"POST /v1/govern\",\"surface\":\"primitive\",\"target\":\"pii\"},\"actor\":{\"delegation\":[{\"id\":\"priya@acme.com\",\"source\":\"oidc\",\"type\":\"human\"}],\"id\":\"agent_interop\",\"source\":\"entra_agent_id\",\"type\":\"agent\",\"verified\":true},\"chain\":{\"id\":\"ws_interop\",\"prev_hash\":\"\",\"seq\":0},\"content\":{\"algorithm\":\"sha-256\",\"bytes\":70,\"input_digest\":\"5b985550e0ec2d0312f8cc70b58c827b8e598f5b0bf6b6e245138b97e4c7ab82\",\"output_digest\":\"7912d96a0f1eaca4ca8818644cbd95d25d6c6e0cb20a45df92a3075cf0eb740e\"},\"governance\":{\"decision\":\"tokenize\",\"detector\":{\"components\":[{\"health\":\"healthy\",\"name\":\"deterministic\"}],\"engine\":\"lyntway-core\",\"engine_version\":\"0.1.0\",\"health\":\"healthy\",\"ruleset_version\":\"core-2026.08.13\"},\"findings\":[{\"class\":\"pci.card_number\",\"count\":1,\"decision\":\"tokenize\"},{\"class\":\"pii.email\",\"count\":1,\"decision\":\"tokenize\"},{\"class\":\"pii.phone\",\"count\":1,\"decision\":\"tokenize\"}],\"mode\":\"full\",\"policy\":{\"bundle_digest\":\"8ca03ae6d18fbe097bca1578fef09433ace02c832f7690eefee41553cda1a61a\",\"id\":\"pack.core.default\",\"version\":\"1\"}},\"id\":\"rcpt_interop_0\",\"issued_at\":\"2026-08-12T23:00:48Z\",\"issuer\":{\"key_id\":\"interop-key-1\",\"name\":\"Lyntway\"},\"version\":\"lyntway-receipt/1\"}",
     "{\"action\":{\"destination\":\"api.anthropic.com\",\"direction\":\"request\",\"method\":\"POST /v1/govern\",\"surface\":\"primitive\",\"target\":\"clean\"},\"actor\":{\"delegation\":[{\"id\":\"priya@acme.com\",\"source\":\"oidc\",\"type\":\"human\"}],\"id\":\"agent_interop\",\"source\":\"entra_agent_id\",\"type\":\"agent\",\"verified\":true},\"chain\":{\"id\":\"ws_interop\",\"prev_hash\":\"a41f0de3a37e328d475ca0993964e35d73fef51d5f46f43778ef2d5b7c0ea026\",\"seq\":1},\"content\":{\"algorithm\":\"sha-256\",\"bytes\":44,\"input_digest\":\"f79691ec8c64d2038a1882bb7027c1d73e124843035249f2e90b46bd28653f9d\",\"output_digest\":\"f79691ec8c64d2038a1882bb7027c1d73e124843035249f2e90b46bd28653f9d\"},\"governance\":{\"decision\":\"allow\",\"detector\":{\"components\":[{\"health\":\"healthy\",\"name\":\"deterministic\"}],\"engine\":\"lyntway-core\",\"engine_version\":\"0.1.0\",\"health\":\"healthy\",\"ruleset_version\":\"core-2026.08.13\"},\"mode\":\"full\",\"policy\":{\"bundle_digest\":\"8ca03ae6d18fbe097bca1578fef09433ace02c832f7690eefee41553cda1a61a\",\"id\":\"pack.core.default\",\"version\":\"1\"}},\"id\":\"rcpt_interop_1\",\"issued_at\":\"2026-08-12T23:00:48Z\",\"issuer\":{\"key_id\":\"interop-key-1\",\"name\":\"Lyntway\"},\"version\":\"lyntway-receipt/1\"}",

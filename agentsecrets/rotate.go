@@ -57,6 +57,40 @@ var rotateAt = map[detect.Class]string{
 	detect.ClassSquareToken:     "https://developer.squareup.com/apps",
 	detect.ClassFigmaToken:      "https://www.figma.com/developers/api#access-tokens",
 
+	// Azure resource keys are regenerated on the resource's own Keys or
+	// Access keys blade, and the portal is the page that lists the
+	// reader's resources — the same answer azure_connection_string
+	// already gives. Entra secrets live in the app registration, and
+	// NuGet keys on the account page.
+	detect.ClassAzureAIServicesKey:      "https://portal.azure.com",
+	detect.ClassAzureAPIMKey:            "https://portal.azure.com",
+	detect.ClassAzureAppConfigKey:       "https://portal.azure.com",
+	detect.ClassAzureAppServicePassword: "https://portal.azure.com",
+	detect.ClassAzureBatchKey:           "https://portal.azure.com",
+	detect.ClassAzureBotSecret:          "https://portal.azure.com",
+	detect.ClassAzureCommServicesKey:    "https://portal.azure.com",
+	detect.ClassAzureContainerRegistry:  "https://portal.azure.com",
+	detect.ClassAzureCosmosDBKey:        "https://portal.azure.com",
+	detect.ClassAzureEntraClientSecret:  "https://entra.microsoft.com",
+	detect.ClassAzureEventGridKey:       "https://portal.azure.com",
+	detect.ClassAzureEventHubKey:        "https://portal.azure.com",
+	detect.ClassAzureFunctionKey:        "https://portal.azure.com",
+	detect.ClassAzureIoTKey:             "https://portal.azure.com",
+	detect.ClassAzureKey:                "https://portal.azure.com",
+	detect.ClassAzureManagementCert:     "https://portal.azure.com",
+	detect.ClassAzureMapsKey:            "https://portal.azure.com",
+	detect.ClassAzureMessagingKey:       "https://portal.azure.com",
+	detect.ClassAzureMLKey:              "https://portal.azure.com",
+	detect.ClassAzureOpenAIKey:          "https://portal.azure.com",
+	detect.ClassAzureRedisKey:           "https://portal.azure.com",
+	detect.ClassAzureRelayKey:           "https://portal.azure.com",
+	detect.ClassAzureSearchKey:          "https://portal.azure.com",
+	detect.ClassAzureServiceBusKey:      "https://portal.azure.com",
+	detect.ClassAzureSharedAccessKey:    "https://portal.azure.com",
+	detect.ClassAzureSignalRKey:         "https://portal.azure.com",
+	detect.ClassAzureStorageKey:         "https://portal.azure.com",
+	detect.ClassNuGetKey:                "https://www.nuget.org/account/apikeys",
+
 	// Deliberately absent, each for a reason:
 	//
 	//   private_key   — a PEM block is a key for something we cannot
@@ -69,6 +103,17 @@ var rotateAt = map[detect.Class]string{
 	//   url_password  — the console for a database password is whoever
 	//                   runs the database, which may be nobody but the
 	//                   reader.
+	//   azure_sas_token,
+	//   azure_devops_pat,
+	//   databricks_token
+	//                 — a SAS is revoked by rotating the key that signed
+	//                   it, which the token does not name; a PAT and a
+	//                   Databricks token live under an organisation or a
+	//                   workspace whose address we do not know.
+	//   general_password, connection_string_password, http_authorization,
+	//   oauth_client_secret, symmetric_key,
+	//   aspnet_machine_key
+	//                 — url_password's reason: whoever runs the thing.
 	//   discord_webhook,
 	//   teams_webhook — both are configured per channel by whoever owns
 	//                   that channel, and there is no account-wide page

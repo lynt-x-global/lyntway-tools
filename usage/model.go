@@ -30,6 +30,10 @@ func Model(raw []byte) string {
 		} `json:"message"`
 		// Gemini names it beside the usage rather than at the top.
 		ModelVersion string `json:"modelVersion"`
+		// The Responses API stream, inside response.completed.
+		Response *struct {
+			Model string `json:"model"`
+		} `json:"response"`
 	}
 	if json.Unmarshal(raw, &env) != nil {
 		return ""
@@ -39,6 +43,8 @@ func Model(raw []byte) string {
 		return env.Model
 	case env.Message != nil && env.Message.Model != "":
 		return env.Message.Model
+	case env.Response != nil && env.Response.Model != "":
+		return env.Response.Model
 	}
 	return env.ModelVersion
 }

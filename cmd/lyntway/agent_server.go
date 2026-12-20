@@ -476,6 +476,11 @@ func routingAdvice(origin string, s serverScan, dests []destination) string {
 			fmt.Fprintf(&b, "    OPENAI_BASE_URL=%s\n", gatewayURL(origin, up))
 			fmt.Fprintf(&b, "    OPENAI_API_KEY=<your Lyntway key>~<your OpenAI key>\n")
 			fmt.Fprintf(&b, "    (or OPENAI_API_KEY=<your Lyntway key> alone, once Lyntway holds the OpenAI key)\n")
+		case "gemini":
+			fmt.Fprintf(&b, "    %s=%s\n", geminiBaseURLVar, gatewayURL(origin, up))
+			fmt.Fprintf(&b, "    GEMINI_API_KEY=<your Lyntway key>~<your Gemini key>\n")
+			fmt.Fprintf(&b, "    (or GEMINI_API_KEY=<your Lyntway key>~ once Lyntway holds the Gemini key; the ~ is needed even then)\n")
+			b.WriteString(geminiCodeNote(gatewayURL(origin, up), "    "))
 		default:
 			fmt.Fprintf(&b, "    %s_BASE_URL=%s\n", prefix, gatewayURL(origin, up))
 			fmt.Fprintf(&b, "    %s_API_KEY=<your Lyntway key>, once Lyntway holds the %s key\n", prefix, provider)

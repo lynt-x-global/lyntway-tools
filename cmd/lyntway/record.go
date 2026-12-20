@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Remembering what `keys migrate` changed, so `undo` can find it.
@@ -78,15 +79,74 @@ func saveRecord(r undoRecord) error {
 // The backup is copied rather than renamed, so the backup stays: a second
 // undo is harmless, and the person decides when the originals go.
 func undoRecorded() (int, error) {
+	return undoRecordedWhere(func(string) bool { return true })
+}
+
+// undoRecordedIn is undoRecorded for the files under one directory, which
+// is what `lyntway connect --undo` puts back: the project somebody is
+// standing in, and not a different project migrated last week.
+func undoRecordedIn(dir string) (int, error) {
+	return undoRecordedWhere(func(path string) bool { return within(dir, path) })
+}
+
+// within reports whether path is dir or below it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// undoRecordedWhere restores the recorded files that wanted admits.
+//
+// # Why the oldest backup wins
+//
+// A file migrated twice — once, then again after somebody added a second
+// key — has two entries, each with the backup taken just before its own
+// rewrite. Restoring them in the order they were recorded wrote the
+// original first and then overwrote it with the second backup, which is
+// the file after the first migration: undo left the first key's line
+// pointing at Lyntway and said it had put the file back. The earliest
+// backup is the file as it was before this tool touched it, so that is
+// the one restored, and every entry for the path is then done with.
+func undoRecordedWhere(wanted func(path string) bool) (int, error) {
 	r, err := loadRecord()
 	if err != nil {
 		return 0, err
 	}
 	var restored, forgotten int
 	var remaining []changedFile
-	for _, f := range r.Files {
-		body, err := os.ReadFile(f.Backup)
-		if err != nil {
+	done := map[string]bool{}
+	keepAll := func(from int, path string) {
+		for _, g := range r.Files[from:] {
+			if g.Path == path {
+				remaining = append(remaining, g)
+			}
+		}
+	}
+	for i, f := range r.Files {
+		if !wanted(f.Path) {
+			remaining = append(remaining, f)
+			continue
+		}
+		if done[f.Path] {
+			continue
+		}
+		done[f.Path] = true
+
+		// The earliest entry for this path whose backup can be read.
+		// Entries are appended as files are changed, so the first one
+		// found from here is the oldest.
+		var body []byte
+		var from changedFile
+		for _, g := range r.Files[i:] {
+			if g.Path != f.Path {
+				continue
+			}
+			if b, err := os.ReadFile(g.Backup); err == nil {
+				body, from = b, g
+				break
+			}
+		}
+		if body == nil {
 			// A file that is gone, whose backup is also gone, needs
 			// nothing done and is dropped from the record.
 			//
@@ -105,7 +165,7 @@ func undoRecorded() (int, error) {
 				continue
 			}
 			fmt.Fprintf(stdout, "  ✗ %s — its backup %s is gone; restore it by hand\n", f.Path, filepath.Base(f.Backup))
-			remaining = append(remaining, f)
+			keepAll(i, f.Path)
 			continue
 		}
 		mode := os.FileMode(0o600)
@@ -114,10 +174,10 @@ func undoRecorded() (int, error) {
 		}
 		if err := os.WriteFile(f.Path, body, mode); err != nil {
 			fmt.Fprintf(stdout, "  ✗ %s — %v\n", f.Path, err)
-			remaining = append(remaining, f)
+			keepAll(i, f.Path)
 			continue
 		}
-		fmt.Fprintf(stdout, "  ✓ %s (from %s)\n", f.Path, filepath.Base(f.Backup))
+		fmt.Fprintf(stdout, "  ✓ %s (from %s)\n", f.Path, filepath.Base(from.Backup))
 		restored++
 	}
 	// Said once, with a number, rather than once per entry. These are
@@ -127,7 +187,12 @@ func undoRecorded() (int, error) {
 		fmt.Fprintf(stdout, "  · %d record%s dropped — the file and its backup are both gone, so there was nothing to put back\n",
 			forgotten, pluralS(forgotten))
 	}
+	var keptIgnores []string
 	for _, dir := range r.Gitignores {
+		if !wanted(filepath.Join(dir, ".gitignore")) {
+			keptIgnores = append(keptIgnores, dir)
+			continue
+		}
 		if ok, err := unignoreBackups(dir); err != nil {
 			fmt.Fprintf(stdout, "  ✗ %s — %v\n", filepath.Join(dir, ".gitignore"), err)
 		} else if ok {
@@ -135,7 +200,7 @@ func undoRecorded() (int, error) {
 		}
 	}
 	r.Files = remaining
-	r.Gitignores = nil
+	r.Gitignores = keptIgnores
 	if err := saveRecord(r); err != nil {
 		return restored, err
 	}

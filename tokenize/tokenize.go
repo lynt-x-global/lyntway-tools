@@ -189,6 +189,10 @@ func (s *MemoryStore) ErasePrefix(prefix string) (int64, error) {
 type Scope struct {
 	key   []byte
 	store Store
+
+	// issued is the shapeless substitutes this scope has issued, kept only
+	// by a scope made with ForExchange. See exchange.go.
+	issued *issuedSet
 }
 
 // NewScope creates a tokenisation scope.
@@ -276,6 +280,17 @@ func (s *Scope) Tokenize(class detect.Class, value string) (string, error) {
 			// nothing. A one-way scope has no mapping to collide with,
 			// and no mapping to reverse, so the first token is as good
 			// as any.
+			if s.issued != nil && !IsToken(token) {
+				// Nothing about its shape would let it be found in a
+				// reply. That it is ours is remembered for this exchange
+				// whatever the store keeps; what it stands for, only when
+				// the store keeps it too and there is something to put
+				// back.
+				s.issued.own(class, token)
+				if known {
+					s.issued.note(class, token, value)
+				}
+			}
 			return token, nil
 		}
 	}
@@ -406,7 +421,7 @@ func (s *Scope) mac(class detect.Class, value string, attempt int) []byte {
 	mac.Write([]byte(value))
 	if attempt > 0 {
 		var n [4]byte
-		binary.BigEndian.PutUint32(n[:], uint32(attempt))
+		binary.BigEndian.PutUint32(n[:], uint32(attempt)) // #nosec G115 -- positive on this branch and below Tokenize's limit, maxDerivations (256) or ipTokenSpace (762)
 		mac.Write([]byte{0})
 		mac.Write(n[:])
 	}
@@ -606,33 +621,8 @@ func (s *Scope) Apply(content []byte, spans []detect.Span) ([]byte, error) {
 // this works against a shared store without loading every mapping the
 // deployment has ever issued.
 func (s *Scope) Restore(content []byte) ([]byte, error) {
-	matches := tokenPattern.FindAllIndex(content, -1)
-	if len(matches) == 0 {
-		out := make([]byte, len(content))
-		copy(out, content)
-		return out, nil
-	}
-
-	out := make([]byte, 0, len(content))
-	prev := 0
-	for _, m := range matches {
-		token := string(content[m[0]:m[1]])
-		value, ok, err := s.store.Get(token)
-		if err != nil {
-			return nil, fmt.Errorf("tokenize: resolving token: %w", err)
-		}
-		out = append(out, content[prev:m[0]]...)
-		if ok {
-			out = append(out, value...)
-		} else {
-			// Not a token this scope issued. Leaving it untouched is the
-			// only safe choice: content legitimately contains strings that
-			// look like tokens.
-			out = append(out, token...)
-		}
-		prev = m[1]
-	}
-	return append(out, content[prev:]...), nil
+	out, _, err := s.RestoreMarking(content)
+	return out, err
 }
 
 // Restored marks a range in the output of RestoreMarking that came from
@@ -653,34 +643,24 @@ type Restored struct{ Start, End int }
 // Restore keeps its signature: it is published, and most callers restore a
 // whole document with nothing to decide afterwards.
 func (s *Scope) RestoreMarking(content []byte) ([]byte, []Restored, error) {
-	matches := tokenPattern.FindAllIndex(content, -1)
-	if len(matches) == 0 {
+	subs, err := s.substitutes(content)
+	if err != nil {
+		return nil, nil, fmt.Errorf("tokenize: resolving token: %w", err)
+	}
+	if len(subs) == 0 {
 		out := make([]byte, len(content))
 		copy(out, content)
 		return out, nil, nil
 	}
 
 	out := make([]byte, 0, len(content))
-	var marks []Restored
+	marks := make([]Restored, 0, len(subs))
 	prev := 0
-	for _, m := range matches {
-		token := string(content[m[0]:m[1]])
-		value, ok, err := s.store.Get(token)
-		if err != nil {
-			return nil, nil, fmt.Errorf("tokenize: resolving token: %w", err)
-		}
-		out = append(out, content[prev:m[0]]...)
-		if ok {
-			marks = append(marks, Restored{Start: len(out), End: len(out) + len(value)})
-			out = append(out, value...)
-		} else {
-			// Not a token this scope issued, so it is ordinary content that
-			// happens to look like one. Left alone, and deliberately not
-			// marked: it was not restored, so it is still a candidate for
-			// substitution like any other value.
-			out = append(out, token...)
-		}
-		prev = m[1]
+	for _, f := range subs {
+		out = append(out, content[prev:f.start]...)
+		marks = append(marks, Restored{Start: len(out), End: len(out) + len(f.value)})
+		out = append(out, f.value...)
+		prev = f.end
 	}
 	return append(out, content[prev:]...), marks, nil
 }

@@ -85,6 +85,13 @@ func TestStreamedUsageIsSniffedAcrossWrites(t *testing.T) {
 		// usage:null on every chunk, the figure on the last, when the
 		// caller asked for it.
 		{"openai_chat_completion_stream.sse", 57, 4},
+		// The Responses API nests its figure inside the response object
+		// of response.completed, and says usage:null on response.created.
+		// Read only at the top level, every streamed Responses call was a
+		// call with no tokens.
+		{"openai_responses_stream.sse", 36, 87},
+		// Gemini with alt=sse repeats usageMetadata cumulatively.
+		{"gemini_stream.sse", 11, 16},
 	}
 	for _, c := range cases {
 		for _, chunk := range []int{1, 7, 100, 1 << 16} {

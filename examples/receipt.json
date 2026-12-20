@@ -1,0 +1,84 @@
+{
+  "action": {
+    "destination": "api.anthropic.com",
+    "direction": "request",
+    "method": "POST /v1/govern",
+    "surface": "primitive",
+    "target": "pii"
+  },
+  "actor": {
+    "delegation": [
+      {
+        "id": "priya@acme.com",
+        "source": "oidc",
+        "type": "human"
+      }
+    ],
+    "id": "agent_interop",
+    "source": "entra_agent_id",
+    "type": "agent",
+    "verified": true
+  },
+  "chain": {
+    "id": "ws_interop",
+    "prev_hash": "",
+    "seq": 0
+  },
+  "content": {
+    "algorithm": "sha-256",
+    "bytes": 70,
+    "input_digest": "5b985550e0ec2d0312f8cc70b58c827b8e598f5b0bf6b6e245138b97e4c7ab82",
+    "output_digest": "7912d96a0f1eaca4ca8818644cbd95d25d6c6e0cb20a45df92a3075cf0eb740e"
+  },
+  "governance": {
+    "decision": "tokenize",
+    "detector": {
+      "components": [
+        {
+          "health": "healthy",
+          "name": "deterministic"
+        }
+      ],
+      "engine": "lyntway-core",
+      "engine_version": "0.1.0",
+      "health": "healthy",
+      "ruleset_version": "core-2026.08.13"
+    },
+    "findings": [
+      {
+        "class": "pci.card_number",
+        "count": 1,
+        "decision": "tokenize"
+      },
+      {
+        "class": "pii.email",
+        "count": 1,
+        "decision": "tokenize"
+      },
+      {
+        "class": "pii.phone",
+        "count": 1,
+        "decision": "tokenize"
+      }
+    ],
+    "mode": "full",
+    "policy": {
+      "bundle_digest": "8ca03ae6d18fbe097bca1578fef09433ace02c832f7690eefee41553cda1a61a",
+      "id": "pack.core.default",
+      "version": "1"
+    }
+  },
+  "id": "rcpt_interop_0",
+  "issued_at": "2026-08-12T23:00:48Z",
+  "issuer": {
+    "key_id": "interop-key-1",
+    "name": "Lyntway"
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "canonicalization": "jcs",
+    "key_id": "interop-key-1",
+    "value": "KiGm2YdbxvbXCGk9HXpOewId8/4E/x0oWZra/kBf5qAVbIWYI22lBCjiwrSm/ZaL07hW8n/x+gYxrMvNWbAUBg=="
+  },
+  "version": "lyntway-receipt/1"
+}

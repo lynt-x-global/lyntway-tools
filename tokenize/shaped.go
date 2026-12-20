@@ -210,17 +210,41 @@ func dobToken(class detect.Class, sum []byte, original string) string {
 	return genericToken(class, sum)
 }
 
-// Names are built from syllables rather than drawn from a list of real
-// names, so a token cannot land on a colleague, a public figure or another
-// person in the same document. The result is pronounceable and shaped like
-// a name — "Tavin Morelka" — and is plainly nobody. Word count follows the
-// original (one to three words), as does an all-capitals original.
+// Names are invented words, and every one of them carries a pair of
+// letters no name is written with.
+//
+// They were built from ordinary syllables — "Mar", "Kel", "Ta" joined to
+// "vin", "ron", "lin" — on the reasoning that a made-up word cannot land on
+// a colleague or a public figure. Sixteen openings times sixteen endings is
+// 256 words, and ordinary syllables make ordinary names: Marvin, Kelvin,
+// Marlin, Taron, Talin, Tamir were all in it, and so were surnames people
+// carry. That mattered once a name was put back a word at a time
+// (exchange.go). A request about one person went out as "Marvin Harane",
+// the model answered about a real Marvin of its own, and the reply came
+// back with that Marvin rewritten to the caller's customer — content
+// changed by this service, with nothing on the receipt to show it.
+//
+// So a word is now an opening that ends in a vowel and an ending that
+// begins with two consonants that do not sit together in a name in any
+// spelling we know of: vq, qz, jq, qx, xj, zx, qv, xz. "Tavqin Haqvane" is
+// still capitalised, still one word per word of the original, and still
+// reads to a model as a person; what it cannot do is be somebody. The test
+// beside this walks all 512 words and fails if one lacks its pair, because
+// the next person to tidy this list into something prettier would
+// otherwise bring Marvin back.
+//
+// A substitute issued before this is still whatever it was: the vault
+// holds it and it resolves as it always did. It is only that none is
+// issued any more.
 var (
-	nameOnsets = []string{"Ta", "Vel", "Ori", "Mar", "Kel", "Sora", "Dan", "Ilo", "Nev", "Ras", "Tev", "Lio", "Ane", "Pel", "Vir", "Ona"}
-	nameCodas  = []string{"vin", "ron", "lek", "mir", "dan", "sel", "tor", "nai", "ven", "lar", "din", "mos", "rel", "kai", "sen", "lin"}
-	surnameMid = []string{"Mo", "Kal", "Ven", "Tar", "Sel", "Ro", "Ha", "Lin", "Dor", "Mel", "Var", "No", "Pel", "Sa", "Ter", "Ko"}
-	surnameEnd = []string{"relka", "vani", "sorin", "deth", "manu", "lkar", "rane", "vith", "sona", "dren", "mire", "tova", "lith", "ndar", "vesk", "rian"}
+	nameOnsets = []string{"Ta", "Ve", "Ori", "Ma", "Ke", "Sora", "Da", "Ilo", "Ne", "Ra", "Te", "Lio", "Ane", "Pe", "Vi", "Ona"}
+	nameCodas  = []string{"vqin", "qzor", "jqen", "qxar", "xjel", "zxan", "qvor", "xzen", "vqar", "qzel", "jqor", "qxin", "xjan", "zxor", "qven", "xzar"}
+	surnameMid = []string{"Mo", "Kala", "Ve", "Ta", "Se", "Ro", "Ha", "Li", "Do", "Me", "Va", "No", "Pe", "Sa", "Te", "Ko"}
+	surnameEnd = []string{"qzelka", "vqani", "jqorin", "qxeth", "xjanu", "zxar", "qvane", "xzith", "vqona", "qzen", "jqire", "qxova", "xjith", "zxandar", "qvesk", "xzian"}
 )
+
+// unnameable is the letter pairs every name substitute carries one of.
+var unnameable = []string{"vq", "qz", "jq", "qx", "xj", "zx", "qv", "xz"}
 
 func nameToken(sum []byte, original string) string {
 	words := len(strings.Fields(original))
@@ -287,7 +311,7 @@ func (s *MemoryStore) Each(fn func(token, value string) bool) {
 // RestoreAll puts the original values back for every token this scope has
 // issued, including the ones no pattern can find — names, addresses, dates.
 // The patterned tokens are restored first, then whatever the store holds is
-// replaced longest-first so "Tavin Morelka" is restored before "Tavin".
+// replaced longest-first so "Tavqin Moqzelka" is restored before "Tavqin".
 // Returns the content and how many substitutions were made.
 func (s *Scope) RestoreAll(content []byte) ([]byte, int, error) {
 	if s == nil {

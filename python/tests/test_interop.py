@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from lyntway import canonicalize, signing_input, verify
-from lyntway.receipt import TRUNCATED_WARNING
+from lyntway.receipt import ENDED_EARLY_WARNING, TRUNCATED_WARNING
 from lyntway.canonical import CanonicalizationError
 
 
@@ -325,9 +325,78 @@ def test_truncated_stream_is_reported_as_cut() -> None:
     assert TRUNCATED_WARNING in result.warnings, (
         f"the cut stream was not reported: {result.warnings!r}"
     )
+    assert ENDED_EARLY_WARNING not in result.warnings
+    assert result.truncated is True
+
+    # A stream that could not be read to its end is truncated too, and no
+    # policy cut it: its decision is not block. It was reported as cut by
+    # policy all the same.
+    def ended(r: dict) -> None:
+        r["content"]["truncated"] = True
+
+    receipt, keys = _signed_receipt(ended)
+    assert receipt["governance"]["decision"] != "block", "the fixture is a blocked receipt"
+    result = verify(receipt, keys)
+    assert result.valid, f"truncated receipt did not verify: {result.error}"
+    assert ENDED_EARLY_WARNING in result.warnings and TRUNCATED_WARNING not in result.warnings, (
+        f"a stream no policy cut was not reported as that: {result.warnings!r}"
+    )
     assert result.truncated is True
 
     for complete in RECEIPTS:
         outcome = verify(complete, KEYS)
         assert TRUNCATED_WARNING not in outcome.warnings, "a complete receipt was reported as cut"
         assert outcome.truncated is False
+
+
+# --- Reported decisions ------------------------------------------------------
+#
+# A receipt for traffic a device reported reads "allow" under full
+# governance, because that is what the issuer decided about the report. The
+# December 2026 acceptance walk found this SDK returning that and nothing
+# else for a laptop that had tokenised a card number. The device's own
+# account is now returned beside the decision, with one warning worded as
+# the Go verifier and the TypeScript SDK word it; the shared fixture is what
+# keeps the three from drifting.
+
+REPORTED = FIXTURE["reported"]
+REPORTED_KEYS = {REPORTED["keyId"]: REPORTED["publicKey"]}
+ISSUER_OWN = "the decision is the issuer's own"
+
+
+def test_the_fixture_exercises_reported_decisions() -> None:
+    assert REPORTED["receipts"], "fixture holds no reported receipts"
+    assert len(REPORTED["expect"]) == len(REPORTED["receipts"])
+    kinds = {
+        "observed" if e["provenance"] == "observed" else "report" if e["reported"] else "silence"
+        for e in REPORTED["expect"]
+    }
+    assert kinds == {"observed", "report", "silence"}
+
+
+def test_a_reported_decision_is_returned_beside_the_issuers_own() -> None:
+    for receipt, want, expected_input in zip(
+        REPORTED["receipts"], REPORTED["expect"], REPORTED["signingInputs"]
+    ):
+        assert receipt["id"] == want["id"]
+        assert signing_input(receipt).decode("utf-8") == expected_input
+
+        result = verify(receipt, REPORTED_KEYS)
+        assert result.valid, f"receipt {receipt['id']} failed: {result.error}"
+        # The existing field keeps its meaning.
+        assert result.decision == want["decision"], receipt["id"]
+        assert result.provenance == want["provenance"]
+        assert result.reported == want["reported"], receipt["id"]
+
+        carried = [w for w in result.warnings if w.startswith(ISSUER_OWN)]
+        assert carried == ([] if want["warning"] is None else [want["warning"]]), (
+            f"receipt {receipt['id']}: the warning is not the one every verifier prints"
+        )
+
+
+def test_a_reported_block_cannot_be_read_as_allow_from_the_warnings_alone() -> None:
+    block = next(r for r in REPORTED["receipts"] if r["id"] == "rcpt_interop_reported_block")
+    result = verify(block, REPORTED_KEYS)
+    assert result.decision == "allow"
+    assert result.reported is not None and result.reported["decision"] == "block"
+    assert any('reported that it decided "block"' in w for w in result.warnings), result.warnings

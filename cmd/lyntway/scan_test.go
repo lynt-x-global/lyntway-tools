@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -95,6 +96,33 @@ func TestFindKeysOffsetsLinesForAHunk(t *testing.T) {
 	}
 }
 
+// The ruleset's findings that cannot name a vendor wait for this tool's
+// own checks. Before they did, COMPOSIO_API_KEY — which `keys migrate` can
+// move — would have been claimed first as "API key (vendor not named)",
+// and the remedy beside it would silently have gone away.
+func TestAnUnnamedFindingWaitsForTheNameChecks(t *testing.T) {
+	// Generated rather than written out: a literal assigned to a key name
+	// is exactly what the repository's secret scan exists to refuse, and a
+	// repeated short pattern is under the generic rule's entropy floor.
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+	sum := sha256.Sum256([]byte("unnamed-finding-fixture"))
+	var b strings.Builder
+	for _, c := range sum[:24] {
+		b.WriteByte(alphabet[int(c)%len(alphabet)])
+	}
+	v := b.String()
+	hits := findKeys("COMPOSIO_API_KEY="+v+"\nINTERNAL_SERVICE_API_KEY="+v+"\n", 1)
+	if len(hits) != 2 {
+		t.Fatalf("got %d hits, want 2: %+v", len(hits), hits)
+	}
+	if hits[0].Class != "provider.composio" || hits[0].Upstream != "composio" {
+		t.Errorf("the migratable key became %s (upstream %q)", hits[0].Class, hits[0].Upstream)
+	}
+	if hits[1].Class != "secret.generic_api_key" || hits[1].Upstream != "" {
+		t.Errorf("a key no check can name is %s (upstream %q), want the ruleset's unnamed class", hits[1].Class, hits[1].Upstream)
+	}
+}
+
 func TestParseDiffReadsAddedLinesAtTheirNewNumbers(t *testing.T) {
 	diff := strings.Join([]string{
 		"diff --git a/.env b/.env",
@@ -145,7 +173,7 @@ func TestScanCommandAnnotatesAndExitsNonZero(t *testing.T) {
 	// Assembled at run time: a token-shaped literal in a test file trips
 	// GitHub's push protection on the public mirror, and this test exists
 	// to prove the scanner finds exactly such a shape.
-	write("notes.txt", "slack, maybe: "+"xoxb"+"-000000000000-slacktoken0000\n")
+	write("notes.txt", "slack, maybe: "+"xoxb"+"-482913570264-slacktokenQx7b\n")
 	write("blob.bin", "\x00\x01"+tGitHub)
 	if err := os.MkdirAll(filepath.Join(dir, "node_modules", "x"), 0o700); err != nil {
 		t.Fatal(err)
@@ -163,7 +191,7 @@ func TestScanCommandAnnotatesAndExitsNonZero(t *testing.T) {
 	if !strings.Contains(out, "::error file="+envPath+",line=2,title=OpenAI key in source::OpenAI key ending …ABCD.") {
 		t.Errorf("no annotation for the .env key:\n%s", out)
 	}
-	if !strings.Contains(out, "Slack token ending …0000") {
+	if !strings.Contains(out, "Slack token ending …Qx7b") {
 		t.Errorf("no annotation for the slack token:\n%s", out)
 	}
 	// Neither may produce a finding. A binary may be *named* — since
@@ -384,7 +412,7 @@ func TestScanStagedScansTheIndex(t *testing.T) {
 	git("-c", "commit.gpgsign=false", "commit", "-qm", "first")
 
 	// Staged, and carrying a key.
-	secret := "sk" + "-ant-" + strings.Repeat("y", 40)
+	secret := "sk" + "-ant-" + strings.Repeat("Qx7bR9mKp2", 4)
 	if err := os.WriteFile(filepath.Join(dir, "env.txt"), []byte("ANTHROPIC_API_KEY="+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -52,6 +52,7 @@ var classLabels = map[Class]string{
 	ClassStripeKey:    "Stripe key",
 	ClassOpenAIKey:    "OpenAI key",
 	ClassAnthropicKey: "Anthropic key",
+	ClassAzureConnStr: "Azure account key in a connection string",
 	ClassPrivateKey:   "Private key",
 	ClassJWT:          "Session token (JWT)",
 	ClassSupabaseKey:  "Supabase secret key",
@@ -126,6 +127,18 @@ func Label(class Class) string {
 		return name + " (" + strings.ReplaceAll(rest, "_", " ") + ")"
 	}
 	return string(class)
+}
+
+// FamilyLabel returns the human name for a class family, "pii" or
+// "secret", as a policy rule names it. A rule that covers a whole family
+// has no class to hand to Label, and printing the bare prefix to somebody
+// reading a public page about their supplier's controls tells them nothing.
+// Falls back to the identifier, never to empty, for Label's reason.
+func FamilyLabel(family string) string {
+	if name, ok := familyLabels[family]; ok {
+		return name
+	}
+	return family
 }
 
 // Labels returns the full naming table.

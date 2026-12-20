@@ -289,7 +289,7 @@ func TestMigrateSignsEveryCallOnceAKeyIsRegistered(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("MISTRAL_API_KEY=mistralfakekey000000000000MNOP\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("MISTRAL_API_KEY="+"mistralQx7bR9mKp2Wv4Nc8Td1YMNOP\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out := capture(t, "", func() {
@@ -454,6 +454,35 @@ func TestKeysSignForceRegistersUnderThePreviousKey(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(c.SigningKey); bytes.Equal(before, after) {
 		t.Error("--force did not replace the key")
+	}
+}
+
+// A plan refusal is reported as one: the server's sentence naming the plan,
+// what the key on this machine is still good for, and what to run after
+// upgrading. It was followed by a curl line to "register it later", which
+// would have been refused the same way.
+func TestKeysSignSaysWhenThePlanRefusesIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusPaymentRequired)
+		_, _ = w.Write([]byte(`{"error":{"code":"plan_required","message":"Your own signing key is not on the Free plan. It is on Enterprise and above.","feature":"own_signing_key","plan":"free","required_plan":"enterprise"}}`))
+	}))
+	defer srv.Close()
+	c := config{Origin: srv.URL, Key: "lynt_sk_plan"}
+
+	out := capture(t, "", func() {
+		if err := runSign(c, "key_plan", false, false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, want := range []string{"not on the Free plan", "It is on Enterprise and above", "lyntway keys sign --force", "does not check its signatures"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Register it later with") || strings.Contains(out, "curl -X POST") {
+		t.Errorf("a plan refusal is followed by a request that would be refused again:\n%s", out)
 	}
 }
 

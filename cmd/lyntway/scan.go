@@ -177,6 +177,26 @@ var classUpstreams = map[detect.Class]string{
 	// — the finding was still correct and the remedy silently went away.
 	detect.ClassGoogleAPIKey: "gemini",
 	detect.ClassXAIKey:       "xai",
+	// Groq since December 2026. The hosted gateway has routed /gw/groq all
+	// along; this tool called a GROQ_API_KEY "recognised, not moved from
+	// here" and then said nothing held a credential for that provider,
+	// which was untrue of the service and left the key in the file.
+	detect.ClassGroqKey: "groq",
+	// Mistral since the vendor-breadth rules of 15 Dec 2026. MISTRAL_API_KEY
+	// was recognised here by its name and could be moved; once the ruleset
+	// claimed the span first as a Mistral key, this line is what keeps it
+	// movable — the Google and xAI lesson above, a third time.
+	"secret.mistral_key": "mistral",
+}
+
+// unnamedVendorClasses are the ruleset's findings that cannot say whose a
+// credential is: an API key or a password known only by its variable's
+// name. They are read after this tool's own name and catalog checks, so
+// COMPOSIO_API_KEY stays a Composio key that can be moved and a catalog
+// provider stays named, rather than becoming "API key (vendor not named)".
+var unnamedVendorClasses = map[detect.Class]bool{
+	"secret.generic_api_key": true,
+	"secret.password":        true,
 }
 
 // shapePatterns are the value prefixes from providerShapes that the
@@ -215,6 +235,8 @@ func classForPrefix(prefix string) detect.Class {
 		return detect.ClassAnthropicKey
 	case "sk-":
 		return detect.ClassOpenAIKey
+	case "gsk_":
+		return detect.ClassGroqKey
 	}
 	return ""
 }
@@ -245,8 +267,14 @@ func findKeys(text string, firstLine int) []keyHit {
 
 	// The gateway's rules first: they see the whole text, so a private
 	// key block spanning many lines is one finding at the line it starts.
+	// The ones that cannot name a vendor wait until the end.
+	var unnamed []detect.Span
 	for _, sp := range credentialRules.Scan([]byte(text)) {
 		if !detect.HasClassPrefix(sp.Class, "secret") {
+			continue
+		}
+		if unnamedVendorClasses[sp.Class] {
+			unnamed = append(unnamed, sp)
 			continue
 		}
 		line := lineOf(sp.Start)
@@ -329,6 +357,9 @@ func findKeys(text string, firstLine int) []keyHit {
 					Last4:   last4(value),
 					Catalog: n.Entry,
 				})
+				if from >= 0 {
+					covered[i] = append(covered[i], [2]int{from, from + len(value)})
+				}
 			}
 			continue
 		}
@@ -343,6 +374,28 @@ func findKeys(text string, firstLine int) []keyHit {
 			Last4:    last4(value),
 			Upstream: upstream,
 		})
+		if from >= 0 {
+			covered[i] = append(covered[i], [2]int{from, from + len(value)})
+		}
+	}
+
+	for _, sp := range unnamed {
+		line := lineOf(sp.Start)
+		from, to := sp.Start-starts[line], sp.End-starts[line]
+		if allowed(line) || looksLikePlaceholder(sp.Value) || overlaps(line, from, to) {
+			continue
+		}
+		hit := keyHit{
+			Line:  firstLine + line,
+			Label: detect.Label(sp.Class),
+			Class: string(sp.Class),
+			Last4: last4(sp.Value),
+		}
+		if retainValues {
+			hit.value = sp.Value
+		}
+		hits = append(hits, hit)
+		covered[line] = append(covered[line], [2]int{from, to})
 	}
 
 	sort.SliceStable(hits, func(a, b int) bool { return hits[a].Line < hits[b].Line })
@@ -361,6 +414,12 @@ func upstreamLabel(upstream string) string {
 		return "Gemini key"
 	case "xai":
 		return "xAI key"
+	case "groq":
+		return "Groq key"
+	case "":
+		// A credential no upstream can hold. Slicing an empty name
+		// panicked here once a ruleset class with no upstream reached it.
+		return "Credential"
 	}
 	return strings.ToUpper(upstream[:1]) + upstream[1:] + " key"
 }

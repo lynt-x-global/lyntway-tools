@@ -706,6 +706,16 @@ func proxyReceiptID() (string, error) {
 	return "rcpt_" + hex.EncodeToString(b[:]), nil
 }
 
+// unreadableFormat is what the receipt says of a stream refused because
+// nothing here knows its format. None of it was forwarded and none of it
+// was read, so the receipt for it must not say full.
+const unreadableFormat = "its streaming format is not one this proxy can read, so none of it was forwarded"
+
+// proxyStreamLineLimit is the longest line of a stream the proxy reads,
+// its line ending included: one server-sent event's data, or one line of
+// Ollama's JSON. Past it the stream is ended and the receipt says so.
+const proxyStreamLineLimit = 4 << 20
+
 // maxProxyBody bounds what is read into memory. A prompt is kilobytes; a
 // body past this is not one.
 const maxProxyBody = 32 << 20
@@ -756,6 +766,11 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Vantage:    p.label + "/" + p.name,
 	}
 
+	// One for this request and its reply: it remembers the substitutes it
+	// issues that have no shape to find them by, so the reply can have
+	// them put back. See tokenize/exchange.go.
+	scope := p.scope.ForExchange()
+
 	id, err := proxyReceiptID()
 	if err != nil {
 		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", err.Error(), "")
@@ -765,6 +780,9 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ChainID:   p.chain,
 		ReceiptID: id,
 		Content:   body,
+		// The text in the body, not its JSON, for a model tier; the same
+		// input the hosted gateway gives its own. See govern/modelinput.go.
+		Model: govern.ModelInputForJSON(body),
 		Action: receipt.Action{
 			Surface:     receipt.SurfaceModel,
 			Direction:   receipt.DirectionRequest,
@@ -773,7 +791,7 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Destination: p.upstream.Host,
 		},
 		Actor:    actor,
-		Scope:    p.scope,
+		Scope:    scope,
 		Evidence: evidence,
 	})
 	if err != nil {
@@ -840,7 +858,7 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Destination: p.upstream.Host,
 		},
 		Actor:    actor,
-		Scope:    p.scope,
+		Scope:    scope,
 		Evidence: evidence,
 		// A reply is on its way back to the party whose data it is, so
 		// the tokens it echoes are restored rather than substituted again.
@@ -859,12 +877,51 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeProxyError(w, http.StatusBadGateway, "lyntway_upstream", "the model server's reply could not be read", outRes.Receipt.ID)
 		return
 	}
-	restored, err := p.scope.Restore(raw)
-	if err != nil {
-		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", "restoring tokens in the reply: "+err.Error(), outRes.Receipt.ID)
-		return
+	// String by string when the reply is JSON, so a restored value with a
+	// quote or a line break in it cannot break the document.
+	//
+	// And governed as a stream of it would be: what the model introduced
+	// is substituted, what is the caller's own is put back. A reply read
+	// whole used to be restored and only inspected, so the same call came
+	// back differently with stream on and off. See govern/reply.go. A
+	// refusal from the model server is its own diagnostic and is returned
+	// as written.
+	var restored []byte
+	if resp.StatusCode < 400 {
+		governed, gerr := p.engine.GovernReply(scope, raw)
+		switch {
+		case errors.Is(gerr, govern.ErrStreamUnsafe), errors.Is(gerr, govern.ErrReplyNotJSON):
+			// Something the policy refuses to release, or a reply that is
+			// not a document, in which nothing is substituted: left to
+			// the path below, which refuses the one and returns the other
+			// as it came.
+		case gerr != nil:
+			p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", "the reply could not be governed: "+gerr.Error(), outRes.Receipt.ID)
+			return
+		default:
+			restored = governed.Content
+			inbound.PriorFindings = governed.Findings
+			if governed.SubstitutionFailed {
+				inbound.Components = append(inbound.Components, receipt.Component{
+					Name:   "substitution",
+					Health: receipt.HealthUnavailable,
+					Detail: "a value the policy asked to substitute could not be substituted and reached the client as it arrived",
+				})
+			}
+		}
+	}
+	if restored == nil {
+		restored, err = govern.RestoreReply(scope, raw)
+		if err != nil {
+			p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", "restoring tokens in the reply: "+err.Error(), outRes.Receipt.ID)
+			return
+		}
 	}
 	inbound.Content = restored
+	// The reply's text and not its envelope, for a model tier if this
+	// engine has one; the same input the hosted gateway gives its own.
+	// See govern/modelinput.go.
+	inbound.Model = govern.ModelInputForJSON(restored)
 	if inbound.ReceiptID, err = proxyReceiptID(); err != nil {
 		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", err.Error(), outRes.Receipt.ID)
 		return
@@ -910,7 +967,10 @@ func proxyActor(r *http.Request) receipt.Actor {
 func (p *localProxy) writeProxyError(w http.ResponseWriter, status int, kind, message, receiptID string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	e := map[string]any{"type": kind, "message": message, "source": p.tool}
+	// "code" is the name every error this product originates uses; "type"
+	// is what this proxy said first and is kept beside it, because the
+	// tools in front of it print it.
+	e := map[string]any{"code": kind, "type": kind, "message": message, "source": p.tool}
 	if receiptID != "" {
 		e["receipt"] = receiptID
 	}
@@ -924,12 +984,21 @@ func (p *localProxy) writeProxyError(w http.ResponseWriter, status int, kind, me
 // named the way a person says them, with the identifier beside each one so
 // the line can be matched against the receipt that records it.
 func proxyRefusalMessage(res *govern.Result, what, destination string) string {
+	// What did not happen depends on which way the thing was going. A
+	// refused request was not sent. A refused reply is the answer to a
+	// request that WAS sent — the model server has it, and has answered —
+	// and this said "nothing was sent" to it all the same, which is false
+	// and is the one sentence about this that most people will read.
+	consequence := "Nothing was sent to " + destination
+	if what == "reply" {
+		consequence = "The request did reach " + destination + "; its reply was not passed on to the application"
+	}
 	acted := withheldFindings(res.Findings)
 	if len(acted) == 0 {
-		return "lyntway withheld this " + what + " (" + string(res.Decision) + "); nothing was sent to " + destination
+		return "lyntway withheld this " + what + " (" + string(res.Decision) + "). " + consequence + "."
 	}
 	return "lyntway withheld this " + what + " — it carried " +
-		strings.Join(findingPhrases(acted), ", ") + ". Nothing was sent to " + destination + "."
+		strings.Join(findingPhrases(acted), ", ") + ". " + consequence + "."
 }
 
 // record keeps the receipt, the counts, and — when signed in — tells the
@@ -1084,66 +1153,24 @@ func streamFraming(contentType string) (streamFrame, bool) {
 	return 0, false
 }
 
-// textPaths are where each known shape carries the model's text. The
-// first path present as a string in an event decides the shape for the
-// rest of the stream.
-var textPaths = []struct {
-	name string
-	path []string
-}{
-	{"openai-chat", []string{"choices", "0", "delta", "content"}},
-	{"openai-completion", []string{"choices", "0", "text"}},
-	{"ollama-chat", []string{"message", "content"}},
-	{"ollama-generate", []string{"response"}},
-}
-
-// lookup walks a decoded event along a path; "0" steps into an array.
-func lookup(v any, path []string) (any, bool) {
-	for _, step := range path {
-		switch node := v.(type) {
-		case map[string]any:
-			next, ok := node[step]
-			if !ok {
-				return nil, false
-			}
-			v = next
-		case []any:
-			if step != "0" || len(node) == 0 {
-				return nil, false
-			}
-			v = node[0]
-		default:
-			return nil, false
-		}
-	}
-	return v, true
-}
-
-// withText returns the event with its text replaced, keeping every other
-// field — the id, model, timestamps and done flags a client relies on.
-func withText(raw []byte, path []string, text string) ([]byte, error) {
-	var event any
-	if err := json.Unmarshal(raw, &event); err != nil {
-		return nil, err
-	}
-	parent, ok := lookup(event, path[:len(path)-1])
-	if !ok {
-		return nil, errors.New("the event lost its shape")
-	}
-	obj, ok := parent.(map[string]any)
-	if !ok {
-		return nil, errors.New("the event lost its shape")
-	}
-	obj[path[len(path)-1]] = text
-	return json.Marshal(event)
-}
-
 // streamOutcome is what reached the client, and what the receipt covers.
 type streamOutcome struct {
 	released  []byte
 	findings  []receipt.Finding
 	truncated bool
 	reason    string
+
+	// unread names the parts of the reply that were forwarded without
+	// being read. The receipt says degraded for them rather than full.
+	unread string
+	// substitutionFailed means a value the policy asked to substitute
+	// reached the client as it arrived.
+	substitutionFailed bool
+	// incomplete says why the stream could not be read to its end, when
+	// that is why it stopped.
+	incomplete string
+	// model is the parts of released a model tier reads.
+	model *govern.ModelInput
 }
 
 // relayStreamed governs a stream as it passes and issues the response
@@ -1159,23 +1186,53 @@ func (p *localProxy) relayStreamed(w http.ResponseWriter, resp *http.Response, i
 	// governed path sees exactly the bytes it saw before, and accounting
 	// that went wrong could not corrupt a stream.
 	sniff := usage.NewSniffer()
-	outcome := relayGovernedStream(w, io.TeeReader(resp.Body, sniff), p.engine.NewRestoringStreamGovernor(p.scope), frame, p.tool)
+	// One governor per text inside the stream: the answer, the reasoning,
+	// each tool call's arguments. Each is told what kind of text it holds,
+	// because a value restored into arguments has to stay legal JSON.
+	outcome := relayGovernedStream(w, io.TeeReader(resp.Body, sniff), func(context govern.TextContext) *govern.StreamGovernor {
+		return p.engine.NewRestoringStreamGovernor(inbound.Scope, govern.WithTextContext(context))
+	}, frame, p.tool)
 	u, metered := sniff.Result()
 	p.noteParsedUsage(sniff.Model(), u, metered)
 
 	inbound.Content = outcome.released
+	inbound.Model = outcome.model
 	// The bytes are gone. A block decided now can only be recorded, and
 	// the governor saw the whole stream including what it withheld.
 	//
-	// Only the withheld findings are carried in. Everything the governor
-	// released is in Content and will be found again by the receipt's own
-	// scan — a substitute is format-preserving, so it matches the same
-	// rule its original did — and carrying those in as well counted every
-	// email twice. The class that cut the stream is the one the scan can
-	// never see, because its bytes were never released.
+	// Every finding the governor made is carried in, as the hosted gateway
+	// does, and the engine does not count the delivered text a second
+	// time when it is given them.
+	//
+	// Only the withheld ones used to be, and the rest were left for the
+	// receipt's own scan to find again. That scan can say what is in the
+	// text and not what was done to it: a substitute is format-preserving
+	// and matches the rule its original did, so a value the governor
+	// replaced and a value it put back for its owner both came out of the
+	// scan with whatever the policy says for the class. The governor is
+	// the only thing that knows which happened.
 	inbound.Irrevocable = true
 	inbound.Truncated = outcome.truncated
-	inbound.PriorFindings = withheldFindings(outcome.findings)
+	inbound.PriorFindings = outcome.findings
+	// A receipt signed on this machine is held to the same rule as one
+	// the service signs: it says full only if everything was read. Until
+	// 7 December 2026 this relay read one text field, forwarded a tool
+	// call's arguments untouched, and added nothing here — so the receipt
+	// carried whatever mode the engine's own detectors reported, which on
+	// a healthy laptop is full.
+	if outcome.unread != "" {
+		inbound.Components = append(inbound.Components, govern.UnreadStreamComponent(outcome.unread))
+	}
+	if outcome.incomplete != "" {
+		inbound.Components = append(inbound.Components, govern.StreamCutComponent(outcome.incomplete))
+	}
+	if outcome.substitutionFailed {
+		inbound.Components = append(inbound.Components, receipt.Component{
+			Name:   "substitution",
+			Health: receipt.HealthUnavailable,
+			Detail: "a value the policy asked to substitute could not be substituted and reached the client as it arrived",
+		})
+	}
 	id, err := proxyReceiptID()
 	if err != nil {
 		return
@@ -1206,15 +1263,17 @@ func withheldFindings(all []receipt.Finding) []receipt.Finding {
 	return out
 }
 
-// relayGovernedStream reads events from the upstream, governs the text in
-// them, and writes governed events to the client as they become safe.
+// relayGovernedStream reads events from the upstream, governs every text
+// in them, and writes governed events to the client as they become safe.
 //
-// Text is held for a lookback window; structural events are not. Left
-// alone that reorders the stream — a done event overtakes the words it is
-// supposed to follow, and a client that treats done as the end renders
-// nothing. So once any text is outstanding, everything after it waits, and
-// the stream reaches the client in the order the server sent it.
-func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, g *govern.StreamGovernor, frame streamFrame, tool string) *streamOutcome {
+// Which fields are text is not decided here. It was: this file had its own
+// table of where each format keeps the model's words, one path per format,
+// and anything else in an event — a tool call's arguments, the reasoning —
+// was forwarded unread. The hosted gateway had the same defect in its own
+// copy and was fixed first. Both now ask govern, which is the one place
+// that knows what a stream is made of; what is left here is the framing
+// and what the client is told when a stream is cut.
+func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, newGovernor func(govern.TextContext) *govern.StreamGovernor, frame streamFrame, tool string) *streamOutcome {
 	flusher, _ := w.(http.Flusher)
 	flush := func() {
 		if flusher != nil {
@@ -1222,131 +1281,121 @@ func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, g *govern.St
 		}
 	}
 	out := &streamOutcome{}
+	lanes := govern.NewLaneRelay(newGovernor)
 	settle := func() *streamOutcome {
-		out.released = g.Released()
-		out.findings = g.Findings()
-		out.truncated = out.truncated || g.Truncated()
+		out.released = lanes.Released()
+		out.findings = lanes.Findings()
+		out.truncated = out.truncated || lanes.Truncated()
+		out.unread = lanes.Unread()
+		out.substitutionFailed = lanes.SubstitutionFailed()
+		out.model = lanes.ModelInput()
 		return out
 	}
 
 	var (
-		shapeKnown bool
-		textPath   []string
-		// template is the last event that carried text. Governed text is
-		// re-emitted inside a copy of it, so the client keeps seeing the
-		// server's own fields around a text field whose length changed.
-		template        []byte
-		held            [][]byte
-		textOutstanding bool
-		dataEvents      int
-		closed          bool
+		known      bool
+		held       [][]byte
+		dataEvents int
 	)
 
 	// A stream whose format is never recognised cannot be reassembled and
-	// therefore cannot be governed. Recognition gets a short grace — every
-	// known format opens with events carrying no text — and then the
-	// stream is refused rather than forwarded unexamined.
+	// therefore cannot be governed. Recognition gets a short grace and
+	// then the stream is refused rather than forwarded unexamined.
 	const unknownEventGrace = 8
 
-	frameEvent := func(payload []byte) []byte {
-		if frame == frameSSE {
-			return append(append([]byte("data: "), payload...), '\n', '\n')
-		}
-		return append(payload, '\n')
-	}
-	flushHeld := func() {
-		for _, block := range held {
-			w.Write(block)
-		}
-		if len(held) > 0 {
-			flush()
-		}
-		held = nil
-	}
-	emit := func(block []byte) {
-		if textOutstanding {
-			held = append(held, block)
-			return
-		}
+	write := func(block []byte) {
 		w.Write(block)
 		flush()
 	}
-	emitText := func(text []byte) {
-		if template == nil {
-			return
+	frameEvent := func(event string, payload []byte) []byte {
+		if frame == frameSSE {
+			var b bytes.Buffer
+			if event != "" {
+				b.WriteString("event: " + event + "\n")
+			}
+			b.WriteString("data: ")
+			b.Write(payload)
+			b.WriteString("\n\n")
+			return b.Bytes()
 		}
-		event, err := withText(template, textPath, string(text))
-		if err != nil {
-			return
-		}
-		w.Write(frameEvent(event))
-		flush()
+		return append(append([]byte(nil), payload...), '\n')
 	}
-	refuse := func(reason, message string) {
+	writeTails := func(tails []govern.StreamTail) {
+		for _, tail := range tails {
+			write(frameEvent(tail.Event, tail.Payload))
+		}
+	}
+	// refuse ends the stream with an error of this proxy's making, in the
+	// one shape every such error has — {"error":{"code","message"}} — and
+	// in the stream's own error shape as well where it has one. See
+	// LaneRelay.ErrorEvent. A stream of JSON lines gets the line its
+	// clients read whatever the format turned out to be: "error" as a
+	// string, with the code beside it.
+	refuse := func(code, reason, message string) {
 		out.truncated, out.reason = true, reason
 		held = nil
 		if frame == frameSSE {
-			fmt.Fprintf(w, "event: error\ndata: {\"type\":\"lyntway_blocked\",\"message\":%q,\"source\":%q}\n\n", message, tool)
-		} else {
-			fmt.Fprintf(w, "{\"error\":%q}\n", "lyntway: "+message)
+			writeTails([]govern.StreamTail{lanes.ErrorEvent(code, message)})
+			return
 		}
-		flush()
+		line, _ := json.Marshal(map[string]any{"error": "lyntway: " + message, "code": code, "source": tool})
+		write(append(line, '\n'))
 	}
-	finish := func() bool {
-		if closed {
-			return true
+	withheld := func(err error) {
+		if errors.Is(err, govern.ErrStreamUnresolved) {
+			// Not policy: a possible credential that never resolved. The
+			// client was told "withheld by policy" and the receipt said
+			// nothing about why the reply stopped.
+			reason := govern.StreamUnresolved()
+			refuse(govern.StreamUnresolvedCode, reason, govern.EndedEarly(reason))
+			out.incomplete = reason
+			return
 		}
-		closed = true
-		tail, err := g.Close()
-		if err != nil {
-			refuse(err.Error(), "the remainder of this response was withheld by policy")
-			return false
-		}
-		if len(tail) > 0 {
-			emitText(tail)
-		}
-		textOutstanding = false
-		flushHeld()
-		return true
+		refuse(govern.StreamBlockedCode, err.Error(), "the remainder of this response was withheld by policy")
 	}
 
-	// handle takes one event: the raw block as it arrived, and the JSON
-	// payload inside it (nil for framing with no data).
-	handle := func(block, payload []byte) bool {
+	// handle takes one event: the raw block as it arrived, the JSON
+	// payload inside it (nil for framing with no data), and how to write
+	// the event back once its payload has changed.
+	handle := func(block, payload []byte, reframe func([]byte) []byte) bool {
 		if payload == nil {
-			emit(block)
+			if !known {
+				held = append(held, block)
+			} else {
+				write(block)
+			}
 			return true
 		}
 		if frame == frameSSE && bytes.Equal(payload, []byte("[DONE]")) {
-			if !finish() {
+			// The terminator releases what the lanes hold. It does not
+			// release a stream that was never recognised, which it used
+			// to: a short reply that was only a tool call had no text in
+			// it, was never recognised, and went out whole and unread.
+			if !known {
+				held = append(held, block)
+				return true
+			}
+			tails, err := lanes.End()
+			if err != nil {
+				withheld(err)
 				return false
 			}
-			w.Write(block)
-			flush()
+			writeTails(tails)
+			write(block)
 			return true
 		}
 		dataEvents++
 
-		var event any
-		if err := json.Unmarshal(payload, &event); err != nil {
-			// Not JSON. Nothing to govern in it, but nothing to trust
-			// about it either: it waits with the rest.
-			emit(block)
-			return true
-		}
-		if !shapeKnown {
-			for _, shape := range textPaths {
-				if v, ok := lookup(event, shape.path); ok {
-					if _, isText := v.(string); isText {
-						shapeKnown, textPath = true, shape.path
-						break
-					}
-				}
+		ev, parsed := govern.DecodeStreamEvent(payload)
+		if !known {
+			if parsed {
+				known = lanes.Recognise(ev)
 			}
-			if !shapeKnown {
+			if !known {
 				if dataEvents > unknownEventGrace {
-					refuse("the server's streaming format is not recognised, so the response could not be governed",
+					refuse("lyntway_unsupported_format", "the server's streaming format is not recognised, so the response could not be governed",
 						"this proxy cannot govern the server's streaming format")
+					out.incomplete = unreadableFormat
 					return false
 				}
 				// Held until the format is known. Forwarding meanwhile
@@ -1355,37 +1404,41 @@ func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, g *govern.St
 				held = append(held, block)
 				return true
 			}
-			// Now that the shape is known, what was held while it was
-			// not is structural and can go.
-			if !textOutstanding {
-				flushHeld()
+			for _, b := range held {
+				write(b)
 			}
+			held = nil
 		}
-
-		v, ok := lookup(event, textPath)
-		text, isText := v.(string)
-		if !ok || !isText || text == "" {
-			// Roles, usage, stop reasons, the done flag: no model output,
-			// forwarded untouched but not past text still owed.
-			emit(block)
+		if !parsed {
+			// Not JSON, inside a stream that is being read. Forwarded,
+			// and counted as something nobody read.
+			lanes.NoteUnread("event")
+			write(block)
 			return true
 		}
 
-		template = payload
-		textOutstanding = true
-		released, err := g.Write([]byte(text))
+		tails, changed, err := lanes.Event(ev)
 		if err != nil {
-			refuse(err.Error(), "the remainder of this response was withheld by policy")
+			withheld(err)
 			return false
 		}
-		if len(released) > 0 {
-			emitText(released)
+		writeTails(tails)
+		if !changed {
+			write(block)
+			return true
 		}
+		rewritten, err := json.Marshal(ev)
+		if err != nil {
+			lanes.NoteUnread("event")
+			write(block)
+			return true
+		}
+		write(reframe(rewritten))
 		return true
 	}
 
 	scanner := bufio.NewScanner(upstream)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	scanner.Buffer(make([]byte, 0, 64<<10), proxyStreamLineLimit)
 
 	if frame == frameNDJSON {
 		for scanner.Scan() {
@@ -1394,7 +1447,8 @@ func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, g *govern.St
 				continue
 			}
 			payload := append([]byte(nil), line...)
-			if !handle(append(payload, '\n'), payload) {
+			block := append(append([]byte(nil), payload...), '\n')
+			if !handle(block, payload, func(p []byte) []byte { return append(p, '\n') }) {
 				return settle()
 			}
 		}
@@ -1404,18 +1458,35 @@ func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, g *govern.St
 			if len(lines) == 0 {
 				return true
 			}
+			at := -1
 			var payload []byte
 			var block bytes.Buffer
-			for _, line := range lines {
+			for i, line := range lines {
 				block.Write(line)
 				block.WriteByte('\n')
 				if bytes.HasPrefix(line, []byte("data:")) {
+					at = i
 					payload = bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
 				}
 			}
 			block.WriteByte('\n')
+			own := lines
 			lines = nil
-			return handle(block.Bytes(), payload)
+			return handle(block.Bytes(), payload, func(p []byte) []byte {
+				// The event's other lines stay; only its data changes.
+				var b bytes.Buffer
+				for i, line := range own {
+					if i == at {
+						b.WriteString("data: ")
+						b.Write(p)
+					} else {
+						b.Write(line)
+					}
+					b.WriteByte('\n')
+				}
+				b.WriteByte('\n')
+				return b.Bytes()
+			})
 		}
 		for scanner.Scan() {
 			line := append([]byte(nil), scanner.Bytes()...)
@@ -1432,15 +1503,46 @@ func relayGovernedStream(w http.ResponseWriter, upstream io.Reader, g *govern.St
 		}
 	}
 
-	if dataEvents > 0 && !shapeKnown {
-		// Ended without ever being recognised: never examined, still
-		// held, and dropped rather than released under a receipt that
-		// would say otherwise.
-		refuse("the server's streaming format is not recognised, so the response could not be governed",
-			"this proxy cannot govern the server's streaming format")
+	if err := scanner.Err(); err != nil {
+		// The read failed: a line over the bound, or the connection.
+		// Nothing looked at this, so the loop above ended as it does at
+		// the end of a stream and the receipt was signed as though the
+		// reply were complete. See StreamCutComponent in govern.
+		reason := govern.StreamReadFailure(err, proxyStreamLineLimit)
+		out.truncated, out.reason, out.incomplete = true, reason, reason
+		if known {
+			// What the lanes still hold was read and governed, and is
+			// part of what came before the cut.
+			if tails, err := lanes.End(); err == nil {
+				writeTails(tails)
+			}
+		}
+		held = nil
+		writeTails([]govern.StreamTail{lanes.CutEvent(reason)})
 		return settle()
 	}
-	finish()
+
+	if !known {
+		if dataEvents > 0 {
+			// Ended without ever being recognised: never examined, still
+			// held, and dropped rather than released under a receipt that
+			// would say otherwise.
+			refuse("lyntway_unsupported_format", "the server's streaming format is not recognised, so the response could not be governed",
+				"this proxy cannot govern the server's streaming format")
+			out.incomplete = unreadableFormat
+			return settle()
+		}
+		for _, b := range held {
+			write(b)
+		}
+		return settle()
+	}
+	tails, err := lanes.End()
+	if err != nil {
+		withheld(err)
+		return settle()
+	}
+	writeTails(tails)
 	return settle()
 }
 

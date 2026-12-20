@@ -22,14 +22,12 @@ func benchText(n int) string {
 // roughly 0.36 ms per KB natively, and the same scan through the browser's
 // WebAssembly build costs about 8 ms per KB, some twenty times more.
 //
-// Ten of the thirty-five rules carry no prefilter, and they are the digit-shape
-// ones — card number, IBAN, Aadhaar, NINO, routing number, bank account, phone,
-// IPv4. There is no literal to require for a run of digits, so each runs a full
-// pass over every byte. A single cheap pre-pass for "is there a digit run of at
-// least N here" would let all of them be skipped together on prose, which is
-// nearly every message. That is the next thing worth doing, and it belongs with
-// TestPrefiltersDoNotSuppressMatches extended to strip it too: a prefilter that
-// wrongly skips a rule is a silent miss, not a slow scan.
+// The note that stood here asked for a single pre-pass that would let the
+// digit-shape rules be skipped together on prose. That is minDigits, and it
+// came with the rest of the December 2026 speed work: one pass for every
+// prefilter literal, and anchored execution for the labelled rules. On
+// 17 Dec 2026 this benchmark ran at 21–28 MB/s, against 1.4 MB/s before;
+// the realistic-text numbers are in literals.go and startanchor.go.
 func BenchmarkScanClean(b *testing.B) {
 	rs := Default()
 	for _, n := range []int{1024, 4096, 16384, 65536} {

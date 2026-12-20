@@ -158,7 +158,7 @@ func TestATruncatedStreamReceiptSaysSo(t *testing.T) {
 // can only be recorded.
 func TestABlockOnDeliveredBytesIsRecordedNotClaimed(t *testing.T) {
 	e, _ := storedEngine(t, nil)
-	r := req("rcpt_gone", "use AKIAIOSFODNN7EXAMPLE now", testScope(t))
+	r := req("rcpt_gone", "use "+"AKIA"+"J3QX7F2MNB4KD9PL"+" now", testScope(t))
 	r.Inspect = true
 	r.Irrevocable = true
 

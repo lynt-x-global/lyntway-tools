@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lynt-x-global/lyntway-tools/detect"
 )
@@ -108,6 +109,12 @@ type Result struct {
 	// judged them. Reported rather than silent: a scan that shows less
 	// than it found has to say so.
 	Allowed int
+
+	// Stopped counts files that were found and not read because the
+	// caller's deadline passed first. A scan that stopped is not complete,
+	// and says so: "nothing found" over the files it never opened is the
+	// claim this package exists not to make.
+	Stopped int
 }
 
 // Complete reports whether every source that existed was read.
@@ -117,7 +124,7 @@ type Result struct {
 // repository's readiness check calls a failure, for the same reason: the
 // claim is about what was read, and a reader cannot tell the difference
 // unless it is said.
-func (r Result) Complete() bool { return len(r.Unread) == 0 }
+func (r Result) Complete() bool { return len(r.Unread) == 0 && r.Stopped == 0 }
 
 // Tools lists the tools something was found in, in reporting order.
 func (r Result) Tools() []string {
@@ -156,6 +163,62 @@ func Scan(sources []Source, rules *detect.Ruleset) Result {
 // several goroutines; it is invoked under the same lock that guards the
 // result, so an implementation that only prints is fine.
 func ScanProgress(sources []Source, rules *detect.Ruleset, onProgress func(files int, bytes int64)) Result {
+	var progress func(int, int, int64)
+	if onProgress != nil {
+		progress = func(files, _ int, bytes int64) { onProgress(files, bytes) }
+	}
+	return ScanWith(sources, rules, ScanOptions{Progress: progress})
+}
+
+// ScanOptions shape a scan that has somewhere else to be.
+type ScanOptions struct {
+	// Progress is called as each file is finished, with how many have
+	// been read, how many were found, and the bytes read. The same rules
+	// as ScanProgress's callback apply.
+	Progress func(files, total int, bytes int64)
+
+	// Deadline, when set, stops handing out files once it has passed.
+	// Files already being read are finished; the rest are counted in
+	// Result.Stopped. `lyntway connect` reads for twenty seconds and says
+	// how far it got: on a machine with three thousand Claude Code
+	// transcripts the whole read took six minutes, in front of a command
+	// whose next step was a question.
+	Deadline time.Time
+
+	// MostRecentFirst reads the small, dense files first — configuration,
+	// shell state, prompt history, pastes — and then each kind's files
+	// newest first. With a deadline that is the order worth having: a
+	// key pasted last week is more likely live than one from last year.
+	MostRecentFirst bool
+}
+
+// kindOrder is the reading order under MostRecentFirst.
+var kindOrder = map[Kind]int{
+	KindConfig: 0, KindShellState: 1, KindPrompts: 2, KindPasteCache: 3,
+	KindTranscript: 4, KindLog: 5, KindFileCopy: 6,
+}
+
+// scanJob is one file to read, with when it last changed.
+type scanJob struct {
+	src  Source
+	path string
+	mod  time.Time
+}
+
+// readingOrder sorts files into the order MostRecentFirst promises.
+func readingOrder(jobs []scanJob) {
+	sort.SliceStable(jobs, func(i, j int) bool {
+		a, b := kindOrder[jobs[i].src.Kind], kindOrder[jobs[j].src.Kind]
+		if a != b {
+			return a < b
+		}
+		return jobs[i].mod.After(jobs[j].mod)
+	})
+}
+
+// ScanWith is Scan with options.
+func ScanWith(sources []Source, rules *detect.Ruleset, opts ScanOptions) Result {
+	onProgress := opts.Progress
 	var res Result
 
 	// Two passes: find the files, then read them. Separated because the
@@ -167,10 +230,7 @@ func ScanProgress(sources []Source, rules *detect.Ruleset, onProgress func(files
 	// 1m44s in one goroutine. A tool whose entire pitch is "run this and
 	// look" does not get two minutes of somebody's attention, so the
 	// reads run across the cores the machine has.
-	type job struct {
-		src  Source
-		path string
-	}
+	type job = scanJob
 	var jobs []job
 	for _, src := range sources {
 		info, err := os.Stat(src.Path)
@@ -185,7 +245,7 @@ func ScanProgress(sources []Source, rules *detect.Ruleset, onProgress func(files
 			continue
 		}
 		if !info.IsDir() {
-			jobs = append(jobs, job{src, src.Path})
+			jobs = append(jobs, job{src, src.Path, info.ModTime()})
 			continue
 		}
 		walkErr := filepath.WalkDir(src.Path, func(path string, d fs.DirEntry, err error) error {
@@ -198,13 +258,24 @@ func ScanProgress(sources []Source, rules *detect.Ruleset, onProgress func(files
 			if d.IsDir() || !d.Type().IsRegular() {
 				return nil
 			}
-			jobs = append(jobs, job{src, path})
+			var mod time.Time
+			if opts.MostRecentFirst {
+				if fi, err := d.Info(); err == nil {
+					mod = fi.ModTime()
+				}
+			}
+			jobs = append(jobs, job{src, path, mod})
 			return nil
 		})
 		if walkErr != nil {
 			res.Unread = append(res.Unread, Unread{src.Tool, src.Path, walkErr.Error()})
 		}
 	}
+
+	if opts.MostRecentFirst {
+		readingOrder(jobs)
+	}
+	total := len(jobs)
 
 	workers := runtime.NumCPU()
 	if workers > len(jobs) {
@@ -228,7 +299,7 @@ func ScanProgress(sources []Source, rules *detect.Ruleset, onProgress func(files
 					res.Files++
 					res.Bytes += size
 					if onProgress != nil {
-						onProgress(res.Files, res.Bytes)
+						onProgress(res.Files, total, res.Bytes)
 					}
 				}
 				if unread != nil {
@@ -238,7 +309,13 @@ func ScanProgress(sources []Source, rules *detect.Ruleset, onProgress func(files
 			}
 		}()
 	}
-	for _, j := range jobs {
+	for i, j := range jobs {
+		if !opts.Deadline.IsZero() && time.Now().After(opts.Deadline) {
+			mu.Lock()
+			res.Stopped = len(jobs) - i
+			mu.Unlock()
+			break
+		}
 		next <- j
 	}
 	close(next)
@@ -414,7 +491,15 @@ func last4(class, v string) string {
 // one. Reporting "sk-ant-api03-YOUR-KEY-HERE" as a credential teaches
 // somebody that this tool cries wolf, after which the real finding below
 // it is not read either.
+//
+// detect.IsPlaceholder is the shared definition, and the ruleset already
+// applies it to every secret it reports; what follows is the transcript's
+// own, wider list — a template variable or a percent sign in a transcript
+// is somebody writing about a key, which is not true of live traffic.
 func looksLikePlaceholder(v string) bool {
+	if detect.IsPlaceholder(v) {
+		return true
+	}
 	lower := strings.ToLower(v)
 
 	// A value that is exactly a word is a documentation example. This

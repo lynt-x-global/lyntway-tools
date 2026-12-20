@@ -42,10 +42,24 @@ type TokenUsage struct {
 	Input  int64 `json:"input"`
 	Output int64 `json:"output"`
 
+	// Cache figures, kept apart because each is priced apart. CachedInput
+	// is the part of Input the provider served from its cache (OpenAI's
+	// prompt_tokens_details.cached_tokens, Gemini's cachedContentTokenCount):
+	// already inside Input, never added to it. CacheRead and CacheWrite are
+	// Anthropic's cache_read_input_tokens and cache_creation_input_tokens,
+	// which its input_tokens does not include: they are in addition.
+	CachedInput int64 `json:"cached_input,omitempty"`
+	CacheRead   int64 `json:"cache_read,omitempty"`
+	CacheWrite  int64 `json:"cache_write,omitempty"`
+
 	// ReportedBy says whose count this is. Always "provider": the field
 	// is written out so a reader of the JSON is told rather than left to
 	// assume this measured something.
 	ReportedBy string `json:"reported_by"`
+}
+
+type cachedDetail struct {
+	CachedTokens *int64 `json:"cached_tokens"`
 }
 
 // ReportedByProvider is the only value ReportedBy takes today.
@@ -80,16 +94,16 @@ func FromBody(body []byte, surface receipt.Surface) (TokenUsage, bool) {
 //   - OpenAI chat, completions, embeddings: usage.prompt_tokens and
 //     usage.completion_tokens (absent on embeddings, which produce none).
 //   - OpenAI Responses and Anthropic Messages: usage.input_tokens and
-//     usage.output_tokens.
+//     usage.output_tokens; streamed, the Responses figure arrives as
+//     response.usage on the closing response.completed event.
 //   - Gemini: usageMetadata.promptTokenCount and candidatesTokenCount,
 //     plus thoughtsTokenCount, which Google bills as output and reports
 //     apart from it.
 //
-// Cached-input and cache-creation counts are not folded into Input. Each
-// provider prices them differently from a fresh input token, and adding
-// them would make an estimate wrong in the direction of charging more.
-// What is reported is the plain input figure, which is what every provider
-// means by it.
+// Cache counts are read into their own fields and never folded into Input:
+// each provider prices them differently from a fresh input token. Input
+// stays what each provider means by it, which for OpenAI and Gemini already
+// includes the cached part and for Anthropic does not.
 func Parse(raw []byte) (TokenUsage, bool) {
 	// A quick reject before a full decode: a body that never mentions
 	// usage cannot carry it, and the buffered path reads every response.
@@ -99,24 +113,40 @@ func Parse(raw []byte) (TokenUsage, bool) {
 
 	var env struct {
 		Usage *struct {
-			PromptTokens     *int64 `json:"prompt_tokens"`
-			CompletionTokens *int64 `json:"completion_tokens"`
-			InputTokens      *int64 `json:"input_tokens"`
-			OutputTokens     *int64 `json:"output_tokens"`
+			PromptTokens        *int64        `json:"prompt_tokens"`
+			CompletionTokens    *int64        `json:"completion_tokens"`
+			InputTokens         *int64        `json:"input_tokens"`
+			OutputTokens        *int64        `json:"output_tokens"`
+			PromptTokensDetails *cachedDetail `json:"prompt_tokens_details"`
+			InputTokensDetails  *cachedDetail `json:"input_tokens_details"`
+			CacheRead           *int64        `json:"cache_read_input_tokens"`
+			CacheCreation       *int64        `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 		UsageMetadata *struct {
-			PromptTokenCount     *int64 `json:"promptTokenCount"`
-			CandidatesTokenCount *int64 `json:"candidatesTokenCount"`
-			ThoughtsTokenCount   *int64 `json:"thoughtsTokenCount"`
+			PromptTokenCount        *int64 `json:"promptTokenCount"`
+			CandidatesTokenCount    *int64 `json:"candidatesTokenCount"`
+			ThoughtsTokenCount      *int64 `json:"thoughtsTokenCount"`
+			CachedContentTokenCount *int64 `json:"cachedContentTokenCount"`
 		} `json:"usageMetadata"`
 		// The Anthropic stream opens with the usage nested inside the
 		// message object of a message_start event.
 		Message *struct {
 			Usage *struct {
-				InputTokens  *int64 `json:"input_tokens"`
-				OutputTokens *int64 `json:"output_tokens"`
+				InputTokens   *int64 `json:"input_tokens"`
+				OutputTokens  *int64 `json:"output_tokens"`
+				CacheRead     *int64 `json:"cache_read_input_tokens"`
+				CacheCreation *int64 `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		} `json:"message"`
+		// The Responses API stream closes with response.completed, whose
+		// usage is nested inside the response object it carries.
+		Response *struct {
+			Usage *struct {
+				InputTokens        *int64        `json:"input_tokens"`
+				OutputTokens       *int64        `json:"output_tokens"`
+				InputTokensDetails *cachedDetail `json:"input_tokens_details"`
+			} `json:"usage"`
+		} `json:"response"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return TokenUsage{}, false
@@ -130,20 +160,48 @@ func Parse(raw []byte) (TokenUsage, bool) {
 			found = true
 		}
 	}
+	// Cache figures alone do not make a usage figure: found is set by the
+	// input and output counts, as before.
+	extra := func(into *int64, from *int64) {
+		if from != nil && *from >= 0 {
+			*into += *from
+		}
+	}
 	switch {
 	case env.Usage != nil && (env.Usage.PromptTokens != nil || env.Usage.CompletionTokens != nil):
 		take(&out.Input, env.Usage.PromptTokens)
 		take(&out.Output, env.Usage.CompletionTokens)
+		if d := env.Usage.PromptTokensDetails; d != nil {
+			extra(&out.CachedInput, d.CachedTokens)
+		}
 	case env.Usage != nil:
 		take(&out.Input, env.Usage.InputTokens)
 		take(&out.Output, env.Usage.OutputTokens)
+		if d := env.Usage.InputTokensDetails; d != nil {
+			extra(&out.CachedInput, d.CachedTokens)
+		}
+		extra(&out.CacheRead, env.Usage.CacheRead)
+		extra(&out.CacheWrite, env.Usage.CacheCreation)
 	case env.UsageMetadata != nil:
 		take(&out.Input, env.UsageMetadata.PromptTokenCount)
 		take(&out.Output, env.UsageMetadata.CandidatesTokenCount)
 		take(&out.Output, env.UsageMetadata.ThoughtsTokenCount)
+		extra(&out.CachedInput, env.UsageMetadata.CachedContentTokenCount)
 	case env.Message != nil && env.Message.Usage != nil:
 		take(&out.Input, env.Message.Usage.InputTokens)
 		take(&out.Output, env.Message.Usage.OutputTokens)
+		extra(&out.CacheRead, env.Message.Usage.CacheRead)
+		extra(&out.CacheWrite, env.Message.Usage.CacheCreation)
+	case env.Response != nil && env.Response.Usage != nil:
+		take(&out.Input, env.Response.Usage.InputTokens)
+		take(&out.Output, env.Response.Usage.OutputTokens)
+		if d := env.Response.Usage.InputTokensDetails; d != nil {
+			extra(&out.CachedInput, d.CachedTokens)
+		}
+	}
+	if out.CachedInput > out.Input {
+		// A subset larger than its whole is not a figure to price from.
+		out.CachedInput = out.Input
 	}
 	if !found {
 		return TokenUsage{}, false

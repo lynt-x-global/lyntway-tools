@@ -3,6 +3,7 @@ package detect
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // RulesetVersion is the version recorded in every receipt this ruleset
@@ -11,7 +12,7 @@ import (
 // Bump it on ANY change to rule content. The digest will change regardless
 // and would expose an unbumped edit, but a stale version string makes a
 // receipt harder to interpret for anyone reading it later.
-const RulesetVersion = "core-2026.10.20a"
+const RulesetVersion = "core-2026.12.16h"
 
 // Classes detected by the default ruleset.
 const (
@@ -182,13 +183,67 @@ const (
 // clause.
 const cueGap = `(?:\s*(?:no|nos|number|num|is|are|was|were|the|our|my|your|their|new|now|to|as|of|details?|same|reads|shows|below|follows)\b|\s*[:#.,=-]+){0,4}`
 
+// privateKeyBlock is a private key between its delimiters: the header, any
+// of the few header fields the armoured forms carry, the body, the closing
+// line.
+//
+// The body is base64 and nothing else, in pieces. How the pieces are joined
+// is where real keys differ, and each form below is one a key has been seen
+// in, so narrowing the body does not lose it:
+//
+//   - a line break, as the file has it: LF, CRLF, a bare CR;
+//   - a line break written out, as a key has inside a JSON string or an
+//     environment file: a backslash and an n, or backslash-r backslash-n;
+//   - indentation after the break, as in YAML, and the quotes, commas and
+//     plus signs of a key split across string literals in source code;
+//   - spaces alone, or nothing at all — a key pasted onto one line.
+//
+// A piece that follows a line break may be any length: a short key has a
+// short last line, and a test key may be twelve characters in all. A piece
+// that follows only a space must be sixteen or more, which is what keeps a
+// sentence from being a body: "and then the base64" is three pieces by
+// the alphabet and none by this. So a header line quoted in prose is not
+// the start of a match once the words after it arrive, and stops holding
+// a stream there.
+//
+// The fields are the ones RFC 1421 encryption and OpenPGP armour put
+// between the header and the body. A field's value runs to the end of its
+// line and may not hold a backslash, so that it also ends at a written-out
+// break.
+const (
+	pkBreak  = `(?:\r\n|\n|\r|\\r\\n|\\n|\\r)`
+	pkPad    = "[ \t\"'`+,]*"
+	pkPiece  = `[A-Za-z0-9+/=]`
+	pkKind   = `(?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?`
+	pkField  = `(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): ?[^\r\n\\]{0,200}`
+	pkBroken = `(?:` + pkPad + pkBreak + `)+` + pkPad
+
+	privateKeyBlock = `-----BEGIN ` + pkKind + `-----` +
+		`(?:` + pkBroken + pkField + `)*` +
+		`(?:` + pkBroken + pkPiece + `+|[ \t]*` + pkPiece + `{16,})+` +
+		`(?:` + pkPad + pkBreak + `)*` + pkPad +
+		`-----END ` + pkKind + `-----`
+)
+
 // Default returns the built-in deterministic ruleset.
 //
 // Ordering within this slice is irrelevant — NewRuleset sorts by ID before
 // computing the digest.
-func Default() *Ruleset {
+//
+// It is compiled once and the same *Ruleset handed to every caller. It used
+// to be rebuilt on each call, and callers treated it as free: the device
+// endpoint called it per request, every engine and every tenant's custom
+// rules per construction. That was a few milliseconds at a hundred rules.
+// At several hundred it was 14 ms and 4.6 MB a call, and under the race
+// detector it took the gateway's test machines past their memory and got
+// them killed. Sharing is safe because a Ruleset cannot change after
+// NewRuleset — its fields are unexported, Rules hands out a copy, and Scan
+// is documented safe for concurrent use.
+func Default() *Ruleset { return defaultRuleset() }
+
+var defaultRuleset = sync.OnceValue(func() *Ruleset {
 	return NewRuleset(RulesetVersion, defaultRules())
-}
+})
 
 func defaultRules() []Rule {
 	rules := []Rule{
@@ -312,9 +367,11 @@ func defaultRules() []Rule {
 			Priority:   95,
 		},
 		{
+			// xoxe- is a rotating refresh token and xoxo- the older
+			// workspace token; Purview lists both and they were missed.
 			ID:         "slack-token",
 			Class:      ClassSlackToken,
-			Pattern:    regexp.MustCompile(`\b(xox[baprs]-[0-9A-Za-z-]{10,})\b`),
+			Pattern:    regexp.MustCompile(`\b(xox[abeoprs]-[0-9A-Za-z-]{10,})\b`),
 			Confidence: ConfidenceExact,
 			Prefilter:  []string{"xox"},
 			Priority:   100,
@@ -460,8 +517,20 @@ func defaultRules() []Rule {
 			ID: "private-key-block",
 			// The whole PEM block is the secret, so the span deliberately
 			// covers everything between the delimiters.
+			//
+			// "Everything" used to be literal: the header, anything at all,
+			// the closing line. That is a rule that cannot stop. A stream
+			// is held while a refused match could still complete, and after
+			// a header line this one could complete for ever — so a reply
+			// that quoted the header line while explaining PEM files was
+			// held to its end by the gateway, and held and then cut by the
+			// device agent. Read whole, it took a page of prose between a
+			// quoted header and a quoted closing line for a key.
+			//
+			// What lies between the delimiters of a key is known, and is
+			// now what the rule asks for: see privateKeyBlock.
 			Class:      ClassPrivateKey,
-			Pattern:    regexp.MustCompile(`(?s)-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----.*?-----END (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----`),
+			Pattern:    regexp.MustCompile(privateKeyBlock),
 			Confidence: ConfidenceExact,
 			Prefilter:  []string{"PRIVATE KEY"},
 			Priority:   110,
@@ -487,8 +556,13 @@ func defaultRules() []Rule {
 			// a documentation example showing a header and an ellipsis does not
 			// reach it. The span stops at the body rather than running to the
 			// end of the input, because everything after it is not the key.
-			Class:      ClassPrivateKey,
-			Pattern:    regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----[\r\n]+(?:[A-Za-z0-9+/=]{40,}[\r\n]+){2,}`),
+			Class: ClassPrivateKey,
+			// The line breaks may be written out, as they are in a JSON
+			// string. While the block rule took anything after a header, a
+			// stream was held from every header and a cut-off key in that
+			// form was withheld by that accident; with the block rule
+			// narrowed, this is the rule that has to know it.
+			Pattern:    regexp.MustCompile(`-----BEGIN ` + pkKind + `-----` + pkBreak + `+(?:` + pkPiece + `{40,}` + pkBreak + `+){2,}`),
 			Confidence: ConfidenceExact,
 			Prefilter:  []string{"PRIVATE KEY"},
 			// Below the complete block as a statement of intent. It is not
@@ -511,6 +585,7 @@ func defaultRules() []Rule {
 			// base64 runs joined by dots, which would match far too much.
 			Class:      ClassJWT,
 			Pattern:    regexp.MustCompile(`\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b`),
+			Validate:   notPublishableJWT,
 			Confidence: ConfidenceHigh,
 			Prefilter:  []string{"eyJ"},
 			Priority:   90,
@@ -902,11 +977,15 @@ func defaultRules() []Rule {
 			// of digits. An address in a query string still matches: that
 			// one is usually a real person's, and in a URL is exactly where
 			// it should be reported.
+			//
+			// The second reject group is a port: user@host:5432 is the end
+			// of a connection string whose scheme is on another line, not
+			// an address anybody can write to.
 			ID:         "email",
 			Class:      ClassEmail,
-			Pattern:    regexp.MustCompile(`(?P<reject>:/{2}[^\s/@]*)?\b([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})\b`),
+			Pattern:    regexp.MustCompile(`(?P<reject>:/{2}[^\s/@]*)?\b([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})\b(?P<reject>:\d)?`),
 			Confidence: ConfidenceExact,
-			Validate:   notAHostServiceAccount,
+			Validate:   notAMachineIdentity,
 			Prefilter:  []string{"@"},
 			Priority:   60,
 		},
@@ -1238,7 +1317,11 @@ func defaultRules() []Rule {
 			Priority: 45,
 		},
 	}
-	return append(rules, vendorPrefixRuleset()...)
+	rules = append(rules, euIDRules()...)
+	rules = append(rules, microsoftRules()...)
+	rules = append(rules, globalIDRules()...)
+	rules = append(rules, vendorPrefixRuleset()...)
+	return append(rules, breadthRules()...)
 }
 
 // validUSSSN rejects structurally impossible Social Security numbers.
@@ -1460,8 +1543,9 @@ func validABARouting(s string) bool {
 	return sum%10 == 0
 }
 
-// validIBAN reports whether s passes the ISO 13616 mod-97 check.
-func validIBAN(s string) bool {
+// validMod97 reports whether s passes the ISO 13616 mod-97 check. On its
+// own it is two digits of checksum; validIBAN adds the structure.
+func validMod97(s string) bool {
 	s = strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
 	if len(s) < 15 || len(s) > 34 {
 		return false

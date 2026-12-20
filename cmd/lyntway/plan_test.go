@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -122,6 +125,30 @@ func TestCommasGroupsFromTheRight(t *testing.T) {
 	} {
 		if got := commas(in); got != want {
 			t.Errorf("commas(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// `lyntway plan` answered every 403 with "the service did not accept this
+// machine's key", whatever the service had said. The one 403 a person
+// actually meets is a device key saved as the CLI's sign-in, and the service
+// explains that one in a sentence that ends with the command to run.
+func TestPlanPrintsWhyTheServiceRefusedTheKey(t *testing.T) {
+	const why = "This is a device key, issued to dev-laptop for the on-device agent. Run `lyntway login` to sign this CLI in."
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "device_key_scope", "message": why}})
+	}))
+	defer srv.Close()
+
+	_, err := planFetch(config{Origin: srv.URL, Key: "lw_device_key_0001"})
+	if err == nil {
+		t.Fatal("a refused key was reported as a plan")
+	}
+	for _, want := range []string{"device key", "dev-laptop", "`lyntway login`"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal lost %q on the way to the person: %v", want, err)
 		}
 	}
 }

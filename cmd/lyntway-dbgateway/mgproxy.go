@@ -82,7 +82,7 @@ func mgRelayClientToServer(client, server net.Conn, g *governor, dbName string) 
 		}
 
 		if len(msg) >= mgHeaderLen {
-			opCode := int32(binary.LittleEndian.Uint32(msg[12:16]))
+			opCode := int32(binary.LittleEndian.Uint32(msg[12:16])) // #nosec G115 -- the wire field is a signed int32 read as its four bytes; it is only compared for equality with an opcode
 			if opCode == mgOpMsg && len(msg) > mgHeaderLen+4+1 {
 				// Skip flags (4 bytes), read section kind.
 				sectionStart := mgHeaderLen + 4
@@ -275,7 +275,7 @@ func mgSendError(w io.Writer, request []byte, message string) {
 		1 // terminator
 
 	doc := make([]byte, docLen)
-	binary.LittleEndian.PutUint32(doc[0:4], uint32(docLen))
+	binary.LittleEndian.PutUint32(doc[0:4], uint32(docLen)) // #nosec G115 -- a few dozen bytes of framing plus the message, and the only caller passes a fixed sentence
 	pos := 4
 
 	// ok: 0.0 (double)
@@ -291,7 +291,7 @@ func mgSendError(w io.Writer, request []byte, message string) {
 	pos++
 	copy(doc[pos:], errmsgKey)
 	pos += len(errmsgKey)
-	binary.LittleEndian.PutUint32(doc[pos:pos+4], uint32(msgLen))
+	binary.LittleEndian.PutUint32(doc[pos:pos+4], uint32(msgLen)) // #nosec G115 -- the length of a fixed sentence written in this file, plus its NUL
 	pos += 4
 	copy(doc[pos:], msgBytes)
 	pos += msgLen
@@ -301,7 +301,7 @@ func mgSendError(w io.Writer, request []byte, message string) {
 	// Build OP_MSG reply.
 	totalLen := mgHeaderLen + 4 + 1 + docLen // header + flags + kind + doc
 	msg := make([]byte, totalLen)
-	binary.LittleEndian.PutUint32(msg[0:4], uint32(totalLen))
+	binary.LittleEndian.PutUint32(msg[0:4], uint32(totalLen)) // #nosec G115 -- docLen above plus a 21-byte header; see docLen
 	// requestID = 0
 	if len(request) >= 8 {
 		// responseTo = request's requestID

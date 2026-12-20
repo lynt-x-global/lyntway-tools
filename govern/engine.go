@@ -1,9 +1,13 @@
 package govern
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/lynt-x-global/lyntway-tools/detect"
@@ -19,7 +23,10 @@ const EngineName = "lyntway-core"
 // Recorded in every receipt. Bump it whenever the behaviour of Govern
 // changes in a way that could alter a decision, or receipts will claim
 // reproducibility they cannot deliver.
-const EngineVersion = "0.1.0"
+//
+// 0.2.0: detection reads through encodings and evasions (detect.ScanDecoded),
+// so the same content and ruleset can now yield findings 0.1.0 did not.
+const EngineVersion = "0.2.0"
 
 // Component is one detection subsystem the engine is configured to use.
 //
@@ -47,8 +54,12 @@ type Engine struct {
 	signer     receipt.Signer
 	components []Component
 	analyzers  []Analyzer
-	issuer     string
-	chainStore ChainStore
+
+	analyzerBudget AnalyzerBudget
+	issuer         string
+	chainStore     ChainStore
+
+	onAnalyzerFailure func(AnalyzerFailureEvent)
 
 	mu     sync.Mutex
 	chains map[string]*receipt.ChainBuilder
@@ -76,6 +87,10 @@ type Config struct {
 	// would produce receipts claiming a full scan that never happened.
 	Analyzers []Analyzer
 
+	// AnalyzerBudget is how long the analyzers may take. Zero is
+	// DefaultAnalyzerBudget.
+	AnalyzerBudget AnalyzerBudget
+
 	// Components are the detection subsystems this deployment is
 	// configured to run. Defaults to the deterministic tier alone.
 	Components []Component
@@ -92,6 +107,18 @@ type Config struct {
 	// verifier walking the chain sees a discontinuity indistinguishable
 	// from deletion — the accusation the chain exists to refute.
 	ChainStore ChainStore
+
+	// OnAnalyzerFailure is told when an analyzer was called and did not
+	// answer, with the error it returned. Optional.
+	//
+	// The receipt says why in one of a few fixed sentences and nothing
+	// else, because the error's own text can name internal hosts and a
+	// receipt is handed to third parties. This is where that text goes
+	// instead: to whoever runs the deployment, beside the receipt id, so
+	// neither record is missing what the other left out. A hook and not a
+	// logger because this module takes no dependency to have one. Called
+	// on the request's own goroutine; it must not block.
+	OnAnalyzerFailure func(AnalyzerFailureEvent)
 }
 
 // ChainStore remembers where each chain is between processes.
@@ -169,17 +196,24 @@ func New(cfg Config) (*Engine, error) {
 	if issuer == "" {
 		issuer = issuerName
 	}
+	if cfg.AnalyzerBudget == (AnalyzerBudget{}) {
+		cfg.AnalyzerBudget = DefaultAnalyzerBudget
+	}
 
 	return &Engine{
-		ruleset:    cfg.Ruleset,
-		policy:     cfg.Policy,
-		analyzers:  cfg.Analyzers,
-		signer:     cfg.Signer,
-		components: withAnalyzerHealth(cfg.Components, cfg.Analyzers),
-		issuer:     issuer,
-		chainStore: cfg.ChainStore,
-		chains:     make(map[string]*receipt.ChainBuilder),
-		chainKeys:  make(map[string]string),
+		ruleset:   cfg.Ruleset,
+		policy:    cfg.Policy,
+		analyzers: cfg.Analyzers,
+
+		analyzerBudget: cfg.AnalyzerBudget,
+		signer:         cfg.Signer,
+		components:     withAnalyzerHealth(cfg.Components, cfg.Analyzers),
+		issuer:         issuer,
+		chainStore:     cfg.ChainStore,
+
+		onAnalyzerFailure: cfg.OnAnalyzerFailure,
+		chains:            make(map[string]*receipt.ChainBuilder),
+		chainKeys:         make(map[string]string),
 	}, nil
 }
 
@@ -325,6 +359,32 @@ type Request struct {
 	// record both on the receipt. Nil for every ordinary call.
 	Approval *receipt.Approval
 
+	// CannotHold means there is nobody to ask about this content, so a
+	// class the policy holds for approval is refused instead.
+	//
+	// A reply is the case. A request can be parked while a person decides;
+	// nothing parks a reply, and the caller of the API is simply refused.
+	// The receipt for that said require_approval, with no approval on it
+	// and nobody ever asked — a decision that describes a wait that did
+	// not happen. What happened is a refusal, and it says block.
+	CannotHold bool
+
+	// Approved is the values a person has already approved the release of
+	// in this exchange: Result.Approved from the request, given back for
+	// its reply. A held class whose exact value is here is recorded and
+	// passed on, not held again. See decideSpan.
+	Approved []ApprovedValue
+
+	// Asides is text that travels with Content and is not in it: a URL's
+	// query values, the decoded values of a form. See aside.go.
+	Asides []Aside
+
+	// Model is the parts of Content the model tier reads, when Content is
+	// a document of which only some is text: a reply read whole, a stream's
+	// lanes with a tool call's arguments among them. Nil means all of
+	// Content. The rules read all of Content either way. See modelinput.go.
+	Model *ModelInput
+
 	// PriorFindings were established over bytes this request does not
 	// carry — an in-flight governor that watched a whole stream, of which
 	// Content is only the delivered part. Merged into the receipt so the
@@ -397,6 +457,18 @@ type Result struct {
 	// did not complete — today, only a chain position that could not be
 	// persisted. Empty on a clean issue.
 	Warning string
+
+	// Asides is each of Request.Asides after governing, in the order
+	// given: as it was, or with substitutes where one permitted them. Nil
+	// when the action was refused or held.
+	Asides [][]byte
+
+	// Approved is the values the policy held and a person released, when
+	// this was an approved hold; empty otherwise. For the caller to hand
+	// to whatever governs the reply, so the answer to an approved request
+	// is not refused for repeating what was approved. Values, so it must
+	// not be logged or stored.
+	Approved []ApprovedValue
 }
 
 // Govern runs detection, applies policy, transforms content, and issues a
@@ -440,13 +512,20 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 	// would then carry findings about traffic nothing examined.
 	var spans []detect.Span
 	if mode != receipt.ModeBypassed && req.Subject != receipt.SubjectMetadata && !req.SelfDescribed {
-		spans = ruleset.Scan(req.Content)
+		// Through encodings and evasions too; see decoded.go for what a
+		// finding read that way may and may not claim.
+		var decoding detect.DecodeStats
+		spans, decoding = ruleset.ScanDecoded(req.Content)
+		if decoding.Exhausted {
+			components, health = withDecodingShortfall(components, health)
+			mode = modeFor(health)
+		}
 
 		// The probabilistic tier runs alongside, and its findings are kept
 		// distinguishable rather than merged into the same claim. Where
 		// the two overlap the rules win: a checksum-validated finding is
 		// not improved by a model agreeing with it.
-		modelSpans, failed := e.runAnalyzers(req.Content)
+		modelSpans, failed := e.runAnalyzers(req)
 		spans = mergeSpans(spans, modelSpans)
 
 		// The health sampled above described the conditions going in. An
@@ -457,6 +536,10 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 			mode = modeFor(health)
 		}
 	}
+
+	// This service's own placeholders are not findings. See
+	// tokenize.Scope.IsSubstitute.
+	spans = withoutSubstitutes(spans, req.Content, req.Scope)
 
 	policy := e.policy
 	if req.Policy != nil {
@@ -477,9 +560,36 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 	if len(req.PriorFindings) > 0 {
 		spans = spansNewSincePrior(spans, req.Content)
 	}
-	findings, decision := findingDecisions(policy, req.Action.Target, req.KeyID, spans)
+	findings, decision := findingDecisionsWith(policy, req.Action.Target, req.KeyID, spans, approvedSet(req.Approved))
+	if !req.Inspect {
+		findings, decision = refuseUnrewritable(policy, req, spans, approvedSet(req.Approved), findings, decision)
+	}
+	if req.Inspect {
+		// Nothing found by this scan was substituted: inspection does not
+		// transform. Before the prior findings are folded in, because a
+		// stream's governor may really have substituted a value in flight
+		// and its finding says so truthfully.
+		findings = asRecorded(findings, receipt.DecisionTokenize, receipt.DecisionRedact)
+	}
 	if len(req.PriorFindings) > 0 {
 		findings, decision = mergeFindings(findings, decision, req.PriorFindings)
+	}
+
+	// What travelled beside the content. Read by the same rules, decided
+	// by the same policy, and on the same receipt.
+	var asides asideOutcome
+	if mode != receipt.ModeBypassed {
+		var err error
+		if asides, err = e.governAsides(req, ruleset, policy); err != nil {
+			return nil, err
+		}
+		if len(asides.findings) > 0 {
+			findings, decision = mergeFindings(findings, decision, asides.findings)
+		}
+		if len(asides.shortfalls) > 0 {
+			components, health = withCallerComponents(components, health, asides.shortfalls)
+			mode = modeFor(health)
+		}
 	}
 
 	// A bypassed run examined nothing, so it cannot honestly report
@@ -511,6 +621,20 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 		} else {
 			decision = receipt.DecisionAllow
 		}
+	}
+
+	// Nobody to ask: a hold that cannot be a hold is a refusal, for the
+	// receipt as a whole and for each class that caused it.
+	if req.CannotHold && decision == receipt.DecisionRequireApproval {
+		decision = receipt.DecisionBlock
+		refused := make([]receipt.Finding, len(findings))
+		copy(refused, findings)
+		for i := range refused {
+			if refused[i].Decision == receipt.DecisionRequireApproval {
+				refused[i].Decision = receipt.DecisionBlock
+			}
+		}
+		findings = refused
 	}
 
 	// Enforcement needs something left to enforce on. Once bytes have
@@ -570,6 +694,25 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 	// must digest what was delivered rather than pretend nothing was.
 	if req.Truncated && outputDigest == "" {
 		outputDigest = inputDigest
+	}
+
+	// What was done to the content before it reached here. A stream's
+	// governor, or a reply's, substitutes as the text passes and hands the
+	// result in already changed; this request then only inspects it, and
+	// the decision above was rewritten to log_only on that account. So
+	// the receipt for a reply in which a value was substituted said, at
+	// the top, that findings were recorded and nothing was altered, while
+	// the finding beneath it said tokenize. The receipt's decision is the
+	// strongest thing that was done, and that was done.
+	//
+	// After the transform, which must not act on it: the content it was
+	// given is the output already.
+	if decision == receipt.DecisionLogOnly || decision == receipt.DecisionAllow {
+		for _, f := range req.PriorFindings {
+			if f.Decision == receipt.DecisionTokenize || f.Decision == receipt.DecisionRedact {
+				decision = strongest(decision, f.Decision)
+			}
+		}
 	}
 
 	// A one-way scope substitutes but retains nothing, so the values are
@@ -655,13 +798,24 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 		warning = err.Error()
 	}
 
-	return &Result{
+	result := &Result{
 		Content:  out,
 		Receipt:  r,
 		Decision: decision,
 		Findings: findings,
 		Warning:  warning,
-	}, nil
+	}
+	if out != nil {
+		result.Asides = asides.texts
+	}
+	if req.Approval != nil && req.Approval.Outcome == receipt.ApprovalApproved {
+		for _, sp := range spans {
+			if policy.DecideFor(req.Action.Target, req.KeyID, sp.Class, sp.Confidence) == receipt.DecisionRequireApproval {
+				result.Approved = append(result.Approved, ApprovedValue{Class: sp.Class, Value: sp.Value})
+			}
+		}
+	}
+	return result, nil
 }
 
 // transform applies the decision to the content.
@@ -756,6 +910,23 @@ func alter(req Request, spans []detect.Span, p *Policy) ([]byte, error) {
 
 		out = append(out, content[prev:s.Start]...)
 
+		// A value read through an encoding goes back in that encoding, or
+		// not at all. refuseUnrewritable has already turned the "not at
+		// all" cases into a refusal, so reaching one here is a defect;
+		// failing is the only answer that neither leaks the value nor
+		// records a substitution the bytes do not have.
+		replace := func(r string) ([]byte, error) { return []byte(r), nil }
+		if s.Decoded != nil {
+			d := s.Decoded
+			replace = func(r string) ([]byte, error) {
+				rw, ok := d.Rewrite(r)
+				if !ok {
+					return nil, fmt.Errorf("govern: a value decoded from %s cannot be rewritten in place", d.Via)
+				}
+				return []byte(rw), nil
+			}
+		}
+
 		if decision == receipt.DecisionTokenize {
 			if req.Scope == nil {
 				return nil, fmt.Errorf("govern: policy decided to tokenise but no scope was supplied: %w",
@@ -769,11 +940,17 @@ func alter(req Request, spans []detect.Span, p *Policy) ([]byte, error) {
 				// believe is reversible and is not.
 				return nil, fmt.Errorf("govern: tokenising: %w", err)
 			}
-			out = append(out, token...)
+			b, err := replace(token)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, b...)
 		} else {
-			out = append(out, "[REDACTED:"...)
-			out = append(out, s.Class...)
-			out = append(out, ']')
+			b, err := replace("[REDACTED:" + string(s.Class) + "]")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, b...)
 		}
 		prev = s.End
 	}
@@ -835,7 +1012,19 @@ func (e *Engine) sampleHealth() ([]receipt.Component, receipt.Health) {
 
 	for _, c := range e.components {
 		h := c.Health()
-		components = append(components, receipt.Component{Name: c.Name, Health: h})
+		component := receipt.Component{Name: c.Name, Health: h}
+		// A component that reported itself down before this call is not
+		// asked (see runAnalyzers), and its entry used to carry no detail:
+		// "analyzer: unavailable" with nothing beside it, which a reader
+		// cannot tell from an analyzer that failed on this content. Said
+		// plainly, in the same words every time.
+		switch h {
+		case receipt.HealthUnavailable:
+			component.Detail = "it reported itself unavailable before this call, so it was not run on this content"
+		case receipt.HealthDegraded:
+			component.Detail = "it reported itself degraded before this call"
+		}
+		components = append(components, component)
 		switch h {
 		case receipt.HealthUnavailable:
 			unavailable++
@@ -868,6 +1057,58 @@ func (e *Engine) sampleHealth() ([]receipt.Component, receipt.Health) {
 // findings already established in flight: model-tier spans, and none that
 // are token-shaped. See the call site for why deterministic spans are
 // dropped wholesale rather than de-duplicated by class.
+// withoutSubstitutes drops the spans that are this service's own
+// placeholders: found by a rule because a placeholder keeps the format of
+// what it stands for, and not anybody's data.
+func withoutSubstitutes(spans []detect.Span, content []byte, scope *tokenize.Scope) []detect.Span {
+	kept := spans[:0:0]
+	for _, sp := range spans {
+		if sp.Start >= 0 && sp.End <= len(content) && sp.Start < sp.End &&
+			scope.IsSubstitute(string(content[sp.Start:sp.End])) {
+			continue
+		}
+		// A substitute this service wrote back in an encoding reads as
+		// itself only once decoded.
+		if sp.Decoded != nil && scope.IsSubstitute(sp.Value) {
+			continue
+		}
+		// And a rule that knows a secret by the name it is assigned to —
+		// OPENAI_API_KEY_B64=… — finds the encoded text itself, with no
+		// decoded span beside it because the substitute, decoded, matches
+		// nothing. Without this our own placeholder came back as an
+		// unnamed key on the next request.
+		if sp.Decoded == nil && encodesASubstitute(sp.Value, scope) {
+			continue
+		}
+		kept = append(kept, sp)
+	}
+	return kept
+}
+
+// encodesASubstitute reports whether v is one of scope's substitutes in
+// one of the encodings the decoded path writes them back in.
+func encodesASubstitute(v string, scope *tokenize.Scope) bool {
+	if len(v) < 8 || len(v) > 4096 {
+		return false
+	}
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding,
+	} {
+		if b, err := enc.DecodeString(v); err == nil && scope.IsSubstitute(string(b)) {
+			return true
+		}
+	}
+	if b, err := hex.DecodeString(v); err == nil && scope.IsSubstitute(string(b)) {
+		return true
+	}
+	if strings.Contains(v, "%") {
+		if u, err := url.QueryUnescape(v); err == nil && u != v && scope.IsSubstitute(u) {
+			return true
+		}
+	}
+	return false
+}
+
 func spansNewSincePrior(spans []detect.Span, content []byte) []detect.Span {
 	var kept []detect.Span
 	for _, sp := range spans {
@@ -1109,6 +1350,38 @@ func (e *Engine) PublicKey() (keyID string, alg receipt.Algorithm, pub any) {
 	return e.signer.KeyID(), e.signer.Algorithm(), e.signer.Public()
 }
 
+// asRecorded restates findings whose decision is one of those named as
+// log_only: found and recorded, with the content left as it was.
+//
+// A finding's decision is "what was done about this specific class". The
+// receipt-level decision was already rewritten when content is inspected
+// rather than transformed, or was delivered before anything could be
+// refused; the findings beneath it were not, and went on carrying what the
+// policy would have done. (A block on bytes already delivered is the one
+// case left as it was: a test pins that finding to block, as the record
+// that policy would have refused, and whether that is right is not this
+// function's to decide.) So the response receipt for a reply that put a
+// caller's card number back said tokenize beside pci.card_number. A reader
+// takes that to mean the card was substituted on the way back, and the
+// console's list of what was prevented counted it — by the finding's own
+// decision, deliberately — as a second card number stopped.
+//
+// log_only is not a new word for it. It is the existing one, defined as
+// "recorded findings without altering content", and every verifier reads
+// it already.
+func asRecorded(findings []receipt.Finding, from ...receipt.Decision) []receipt.Finding {
+	out := make([]receipt.Finding, len(findings))
+	copy(out, findings)
+	for i := range out {
+		for _, d := range from {
+			if out[i].Decision == d {
+				out[i].Decision = receipt.DecisionLogOnly
+			}
+		}
+	}
+	return out
+}
+
 // asIrreversible restates tokenisation findings as redaction.
 //
 // Per-finding as well as receipt-level, because a reader checking whether
@@ -1142,10 +1415,12 @@ func withAnalyzerHealth(components []Component, analyzers []Analyzer) []Componen
 
 // issuerName labels receipts for whoever reads one.
 //
-// A constant rather than configuration. The name is not a security
-// property — a verifier trusts the key, never the label — so making it
-// settable would only invite a deployment to write somebody else's name on
-// its own statements.
+// The hosted service's name, and only a default: Config.Issuer replaces
+// it. It was once the only name there was, so that no deployment could
+// write somebody else's name on its own statements — and every self-hosted
+// deployment then wrote ours. The name is not a security property, a
+// verifier trusts the key and never the label, but it is where a person
+// goes looking for the key, so it has to be whoever runs the deployment.
 const issuerName = "Lyntway (lyntway.com)"
 
 // contentBytes is the size the receipt should report: the governed payload

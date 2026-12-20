@@ -8,13 +8,13 @@ that accordingly.
 ## Reporting a vulnerability
 
 Report privately through GitHub's [Report a
-vulnerability](https://github.com/lynt-x-global/lyntway-core/security/advisories/new)
+vulnerability](https://github.com/lynt-x-global/lyntway-tools/security/advisories/new)
 flow, or email **security@lyntway.com**.
 
 Please do not open a public issue for a security defect.
 
-We will acknowledge within 2 business days and aim to give an initial
-assessment within 5.
+We will acknowledge within three working days and aim to give an initial
+assessment within five.
 
 ## What we consider a vulnerability here
 

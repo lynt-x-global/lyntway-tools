@@ -3,6 +3,7 @@ package cose
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/lynt-x-global/lyntway-tools/receipt"
 )
@@ -400,7 +401,15 @@ func readProtected(protected []byte) (protectedHeader, error) {
 		case labelAlg:
 			switch v := e.Value.(type) {
 			case Uint:
-				h.alg = int64(v)
+				// Every algorithm this package accepts is a negative
+				// number, so no unsigned value is one of them — but the
+				// top eight bit patterns of a uint64 convert to -8..-1,
+				// and 0xFFFFFFFFFFFFFFF8 would have been read as EdDSA.
+				// A header is read as what its bytes say or not at all.
+				if uint64(v) > math.MaxInt64 {
+					return h, fmt.Errorf("%w: algorithm identifier out of range", ErrMalformed)
+				}
+				h.alg = int64(v) // #nosec G115 -- refused above when it exceeds MaxInt64
 			case Int:
 				h.alg = int64(v)
 			default:
@@ -424,7 +433,12 @@ func readProtected(protected []byte) (protectedHeader, error) {
 			if !ok {
 				return h, fmt.Errorf("%w: verifiable data structure identifier is not an unsigned integer", ErrMalformed)
 			}
-			h.vds, h.hasVDS = int64(v), true
+			if uint64(v) > math.MaxInt64 {
+				// Wrapped, it would be reported to the reader as a
+				// negative identifier the receipt never carried.
+				return h, fmt.Errorf("%w: verifiable data structure identifier out of range", ErrMalformed)
+			}
+			h.vds, h.hasVDS = int64(v), true // #nosec G115 -- refused above when it exceeds MaxInt64
 		}
 	}
 

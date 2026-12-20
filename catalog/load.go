@@ -143,7 +143,7 @@ func (e Entry) validate(vertical string) error {
 		return fmt.Errorf("vertical is %q in a file named %s.json; the file and the field name the same group "+
 			"or the console's grouping disagrees with the listing", e.Vertical, vertical)
 	}
-	// Two surfaces, and which one an entry may claim is decided by the file
+	// Three surfaces, and which one an entry may claim is decided by the file
 	// it is in rather than by the entry itself.
 	//
 	// The surface is copied onto every receipt the upstream produces, so it
@@ -158,13 +158,24 @@ func (e Entry) validate(vertical string) error {
 	// reach the MCP surface at all, however the entry is written, and the
 	// one file where it is reachable is the one whose entries were each read
 	// off a vendor's own remote-MCP page.
+	//
+	// models.json is the third file with a surface of its own, added on
+	// 7 December 2026 for Azure OpenAI. A model provider with one address
+	// is the deployment's to configure; one whose host carries the
+	// customer's resource name cannot be configured by a deployment at
+	// all, and filing it as "http" to get it into the catalog would have
+	// every prompt receipted as an ordinary API call.
 	switch {
 	case vertical == "mcp" && e.Surface != receipt.SurfaceMCP:
 		return fmt.Errorf("surface is %q in mcp.json; an entry here is a vendor's own remote MCP endpoint and "+
 			"the receipt has to say so, or a tool call is recorded as an ordinary HTTP request", e.Surface)
-	case vertical != "mcp" && e.Surface != receipt.SurfaceHTTP:
+	case vertical == VerticalModels && e.Surface != receipt.SurfaceModel:
+		return fmt.Errorf("surface is %q in models.json; an entry here is a model provider and the receipt has "+
+			"to say so, or a prompt is recorded as an ordinary HTTP request", e.Surface)
+	case vertical != "mcp" && vertical != VerticalModels && e.Surface != receipt.SurfaceHTTP:
 		return fmt.Errorf("surface is %q; a catalog entry is an ordinary HTTP API and the receipt has to say so, "+
-			"not call it a model call. The MCP surface is reachable from catalog/mcp.json alone", e.Surface)
+			"not call it a model call. The MCP surface is reachable from catalog/mcp.json alone, and the model "+
+			"surface from catalog/models.json", e.Surface)
 	}
 
 	// The payments vertical carries defaults nothing else does, and an
@@ -214,8 +225,17 @@ func (e Entry) validate(vertical string) error {
 	if err := e.validateAuthUserField(scheme); err != nil {
 		return err
 	}
+	if e.AcceptsBearerJWT && scheme != AuthSchemeHeader {
+		return fmt.Errorf("accepts_bearer_jwt needs auth_scheme header; with %q the key already travels in "+
+			"Authorization and there is no second place for a token to go", scheme)
+	}
 	return nil
 }
+
+// VerticalModels is the file, the field and the console group for model
+// providers whose address is the customer's own. One constant, so the
+// loader and the test that reads every entry cannot spell it differently.
+const VerticalModels = "models"
 
 // validateAuthUserField checks the second value a customer supplies for
 // providers whose basic-auth username is the customer's own identifier.
@@ -535,6 +555,10 @@ func validTemplateValue(field, value string) error {
 	return nil
 }
 
+// publishableKeyPrefixes begin keys their issuer publishes on purpose.
+// See ProviderForKey for the bug that put them here.
+var publishableKeyPrefixes = []string{"pk_live_", "pk_test_"}
+
 // ProviderForKey returns the entries whose key prefixes the pasted key
 // carries, longest prefix first.
 //
@@ -553,6 +577,23 @@ func ProviderForKey(key string) []Entry {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return nil
+	}
+	// A publishable key is nobody's secret, so it is nobody's key here.
+	//
+	// ClickUp's personal tokens begin pk_ and so does every Stripe
+	// publishable key, which Stripe's documentation says belongs in page
+	// JavaScript. The three characters matched both: `lyntway scan` called
+	// NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_live_… a ClickUp key and exited
+	// 1, and that command gates commits — in a repository that takes card
+	// payments it stopped every one. detect/ has refused to call pk_ a
+	// secret since 20 October 2026; this table had not heard.
+	//
+	// The two prefixes are Stripe's own and a ClickUp token cannot carry
+	// either: what follows its pk_ is the account's number.
+	for _, public := range publishableKeyPrefixes {
+		if strings.HasPrefix(key, public) {
+			return nil
+		}
 	}
 	type match struct {
 		entry Entry

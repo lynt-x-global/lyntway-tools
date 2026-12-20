@@ -106,11 +106,11 @@ func (v Text) encode(out *[]byte) {
 
 func (v Int) encode(out *[]byte) {
 	if v >= 0 {
-		encodeHead(out, majorUint, uint64(v))
+		encodeHead(out, majorUint, uint64(v)) // #nosec G115 -- v >= 0 on this branch, and every non-negative int64 fits a uint64
 		return
 	}
 	// A negative integer is encoded as -1 minus the value, so -1 is 0.
-	encodeHead(out, majorNegInt, uint64(-1-int64(v)))
+	encodeHead(out, majorNegInt, uint64(-1-int64(v))) // #nosec G115 -- v < 0 on this branch, so -1-v lies in [0, MaxInt64]
 }
 
 func (v Array) encode(out *[]byte) {

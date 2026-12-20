@@ -339,6 +339,57 @@ func DefaultPolicy() *Policy {
 // Returned sorted by class so receipts for identical content are
 // byte-identical: map iteration order must never reach a signed payload.
 func findingDecisions(p *Policy, target, keyID string, spans []detect.Span) ([]receipt.Finding, receipt.Decision) {
+	return findingDecisionsWith(p, target, keyID, spans, nil)
+}
+
+// ApprovedValue is one value a person approved the release of: the class
+// it was found as and the text itself.
+//
+// The text, not only the class. An approver is shown a request and says
+// yes to what is in it. A different value of the same class turning up
+// afterwards is not something they were shown.
+type ApprovedValue struct {
+	Class detect.Class
+	Value string
+}
+
+// approvedValues answers whether a span is a value already approved.
+type approvedValues map[ApprovedValue]bool
+
+func approvedSet(values []ApprovedValue) approvedValues {
+	if len(values) == 0 {
+		return nil
+	}
+	set := make(approvedValues, len(values))
+	for _, v := range values {
+		set[v] = true
+	}
+	return set
+}
+
+func (a approvedValues) has(sp detect.Span) bool {
+	return a != nil && a[ApprovedValue{Class: sp.Class, Value: sp.Value}]
+}
+
+// decideSpan is the policy's decision for one span, given what a person
+// has already approved in this exchange.
+//
+// A held class whose exact value was approved is not held a second time.
+// The request went out because somebody said it could; the provider
+// processed it and repeated the term in its answer; and the answer was
+// then refused for containing the term, under a receipt that said
+// require_approval although nobody had been asked anything. What happened
+// to that value in the reply is that it was found and passed on, which is
+// log_only. Anything else the policy holds or refuses is unaffected.
+func decideSpan(p *Policy, target, keyID string, sp detect.Span, approved approvedValues) receipt.Decision {
+	d := p.DecideFor(target, keyID, sp.Class, sp.Confidence)
+	if d == receipt.DecisionRequireApproval && approved.has(sp) {
+		return receipt.DecisionLogOnly
+	}
+	return d
+}
+
+func findingDecisionsWith(p *Policy, target, keyID string, spans []detect.Span, approved approvedValues) ([]receipt.Finding, receipt.Decision) {
 	type agg struct {
 		count    int
 		decision receipt.Decision
@@ -356,7 +407,7 @@ func findingDecisions(p *Policy, target, keyID string, spans []detect.Span) ([]r
 
 	overall := receipt.DecisionAllow
 	for _, s := range spans {
-		d := p.DecideFor(target, keyID, s.Class, s.Confidence)
+		d := decideSpan(p, target, keyID, s, approved)
 		a, ok := byClass[s.Class]
 		if !ok {
 			a = &agg{decision: d}

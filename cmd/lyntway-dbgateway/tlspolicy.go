@@ -78,7 +78,7 @@ func tlsConfigFor(u dbUpstream) *tls.Config {
 	return &tls.Config{
 		ServerName:         u.Host,
 		RootCAs:            u.RootCAs,
-		InsecureSkipVerify: !u.VerifyTLS, //nolint:gosec // only where the upstream's URL asked for it; logged at load.
+		InsecureSkipVerify: !u.VerifyTLS, // #nosec G402 -- only where the upstream's URL asked for it; logged at load.
 		MinVersion:         tls.VersionTLS12,
 	}
 }

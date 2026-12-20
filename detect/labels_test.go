@@ -37,8 +37,10 @@ func TestEveryRuleClassHasAName(t *testing.T) {
 // An unknown class must still read as something, or detection improving
 // makes the screens worse.
 func TestAnUnknownClassStillReads(t *testing.T) {
-	got := Label("pii.uk_nhs")
-	if got == "pii.uk_nhs" {
+	// pii.uk_nhs served here until it got a rule of its own; this one is
+	// a family member no rule or model produces.
+	got := Label("pii.xx_unheard_of")
+	if got == "pii.xx_unheard_of" {
 		t.Errorf("an unknown member of a known family fell back to the identifier: %q", got)
 	}
 	if !strings.Contains(got, "Personal data") {

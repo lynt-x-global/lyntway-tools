@@ -362,7 +362,7 @@ func pgReadMessage(r io.Reader) (msgType byte, payload []byte, err error) {
 
 // pgWriteMessage writes a typed PostgreSQL message.
 func pgWriteMessage(w io.Writer, msgType byte, payload []byte) error {
-	length := uint32(len(payload) + 4)
+	length := uint32(len(payload) + 4) // #nosec G115 -- every payload is one pgReadMessage returned, which refuses anything over 64 MiB, or a short error built in this file
 	hdr := [5]byte{msgType}
 	binary.BigEndian.PutUint32(hdr[1:], length)
 	if _, err := w.Write(hdr[:]); err != nil {
@@ -643,7 +643,7 @@ func pgBindParameters(payload []byte) (pgBindParams, bool) {
 	}
 	formats := make([]int16, nformats)
 	for f := range formats {
-		formats[f] = int16(binary.BigEndian.Uint16(payload[i:]))
+		formats[f] = int16(binary.BigEndian.Uint16(payload[i:])) // #nosec G115 -- the wire field is a signed int16 format code (0 text, 1 binary) read as its two bytes
 		i += 2
 	}
 	if i+2 > len(payload) {
@@ -655,7 +655,7 @@ func pgBindParameters(payload []byte) (pgBindParams, bool) {
 		if i+4 > len(payload) {
 			return p, false
 		}
-		length := int(int32(binary.BigEndian.Uint32(payload[i:])))
+		length := int(int32(binary.BigEndian.Uint32(payload[i:]))) // #nosec G115 -- the wire field is a signed int32 where -1 means NULL; negatives are skipped and the rest checked against the payload below
 		i += 4
 		if length < 0 {
 			continue // NULL
@@ -800,7 +800,7 @@ func pgDataRowText(payload []byte) []byte {
 	offset := 2
 	var buf []byte
 	for i := 0; i < cols && offset+4 <= len(payload); i++ {
-		colLen := int(int32(binary.BigEndian.Uint32(payload[offset : offset+4])))
+		colLen := int(int32(binary.BigEndian.Uint32(payload[offset : offset+4]))) // #nosec G115 -- the wire field is a signed int32 where -1 means NULL; negatives are skipped and the rest checked against the payload below
 		offset += 4
 		if colLen < 0 {
 			continue // NULL

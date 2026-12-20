@@ -1,0 +1,12 @@
+name: The verifier disagrees with something
+description: A receipt verifies that should not, fails that should, or the output says more than the receipt records.
+labels: [verifier]
+body:
+  - type: textarea
+    id: receipt
+    attributes: {label: The receipt (or a made-up one that shows the same thing), render: json}
+    validations: {required: true}
+  - type: textarea
+    id: output
+    attributes: {label: lyntway-verify output, render: shell}
+    validations: {required: true}

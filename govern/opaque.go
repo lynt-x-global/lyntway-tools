@@ -25,6 +25,12 @@ import "github.com/lynt-x-global/lyntway-tools/receipt"
 // findings nobody can act on. Saying plainly that it was not read is the
 // honest position in the meantime, and remains correct afterwards for
 // whatever still cannot be decoded.
+//
+// Since engine 0.2.0 detection does decode base64 that turns out to be
+// text (decoded.go), so a long run of encoded text has been read. This
+// still reports every long run regardless: one that decoded to an image
+// was not read, and until the two are told apart here, the weaker claim
+// is the one that cannot be wrong.
 
 // ComponentEncodedContent names the capability that is missing when a
 // payload carries something this engine cannot read as text.

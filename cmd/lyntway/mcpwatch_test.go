@@ -208,7 +208,7 @@ func TestWatcherDetectsCustomUpstreamByName(t *testing.T) {
 	// A key whose value has no recognisable prefix, but whose variable
 	// name matches a custom upstream the account added.
 	if err := os.WriteFile(filepath.Join(dir, ".env"),
-		[]byte("PORTKEY_API_KEY=pk-test-00000000\n"), 0o644); err != nil {
+		[]byte("PORTKEY_API_KEY="+"pk-test-4c9e1b7a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,7 +250,7 @@ func TestWatcherReportsAKeyPastedBackIntoAMigratedVariable(t *testing.T) {
 	}
 
 	time.Sleep(20 * time.Millisecond) // a different mtime, whatever the filesystem's resolution
-	if err := os.WriteFile(env, []byte("OPENAI_API_KEY=sk-proj-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"), 0o600); err != nil {
+	if err := os.WriteFile(env, []byte("OPENAI_API_KEY="+"sk-proj-Qx7bR9mKp2Wv4Nc8Td1Ys6Hf3Jg0LuAeQx7bR9mK\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	found := ew.check()

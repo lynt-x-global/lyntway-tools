@@ -92,6 +92,13 @@ func main() {
 	flag.Parse()
 
 	args := flag.Args()
+
+	// Before anything else, and whatever was asked for. See strandedrun.go.
+	first := ""
+	if len(args) > 0 {
+		first = args[0]
+	}
+	repairStrandedProxyOnRun(first, os.Stderr, time.Now())
 	if len(args) == 0 {
 		// A machine that has never signed in is shown what is on it
 		// before it is asked for anything. See firstrun.go for why the
@@ -195,7 +202,9 @@ func usageTo(w io.Writer) {
 Usage:
   lyntway setup          sign in, scan, migrate keys, route tools — all in one
   lyntway login          connect this machine to an account
-  lyntway connect        find the keys and tools that are here, and route them
+  lyntway connect        from this project to its first request through Lyntway:
+                         scan, sign in, move the .env keys (after asking), test
+  lyntway connect --undo put this project's .env files back from their backups
   lyntway connect URL    put Lyntway in front of one database or API
   lyntway init           find what is installed and route it through us
   lyntway keys migrate   move provider keys out of a project's .env files
@@ -530,8 +539,17 @@ func initialise(args []string) error {
 
 	printManual(c, targets)
 
-	fmt.Println("\nWatching only. Nothing is blocked and nothing is changed in your traffic,")
-	fmt.Println("until you turn that on in Settings.")
+	// What the account's policy does, not a promise that nothing will. This
+	// said "Watching only. Nothing is blocked and nothing is changed", which
+	// is the opposite of how an account starts: watching only is a setting
+	// that is off until an owner turns it on, and the default policy refuses
+	// credentials and substitutes card numbers and personal data. The CLI
+	// cannot see which this account is, so it says what applies unless
+	// somebody has changed it.
+	fmt.Println("\nRouted traffic is governed by your account's policy. Unless an owner has changed it,")
+	fmt.Println("a recognised credential is refused before it leaves, card numbers and personal data")
+	fmt.Println("are replaced with stand-in values, and everything else passes unchanged.")
+	fmt.Println("To record without changing anything, switch to just watching in Settings.")
 	fmt.Println("\nOpen a new terminal for the shell settings to take effect.")
 	fmt.Println("Undo everything with `lyntway undo`.")
 	return nil

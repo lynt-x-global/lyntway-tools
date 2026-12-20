@@ -1,0 +1,18 @@
+name: A detector missed or wrongly flagged something
+description: A false negative or a false positive. Please use made-up values, never a real secret.
+labels: [detection]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste a real key, card number or personal detail.** Use a made-up value of the same shape."
+  - type: dropdown
+    id: kind
+    attributes: {label: Which, options: ["Missed (false negative)", "Wrongly flagged (false positive)"]}
+    validations: {required: true}
+  - type: input
+    id: class
+    attributes: {label: Finding class, placeholder: "pci.card_number, secret.aws_access_key, …"}
+  - type: textarea
+    id: sample
+    attributes: {label: A made-up sample that shows it}
+    validations: {required: true}

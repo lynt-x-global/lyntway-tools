@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,6 +136,27 @@ func TestProseIsNotAKeyHoweverItIsNamed(t *testing.T) {
 	}
 }
 
+// The variable every Next.js app that takes payments has in its .env. It
+// is named …KEY and begins pk_, which is ClickUp's prefix, so both signals
+// fired and the commit gate refused a key Stripe publishes on purpose.
+func TestAStripePublishableKeyDoesNotStopACommit(t *testing.T) {
+	const publishable = "pk_live_51Hxy2KLmnOPqrsTUvwxYZ0123456789abcdefGHIJ"
+	if n := nameFromCatalog("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", publishable); n.Entry != "" || n.Ambiguous > 0 {
+		t.Errorf("a Stripe publishable key was named %q by the catalog", n.Entry)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY="+publishable+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hits, _, _, err := scanPaths([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 0 {
+		t.Errorf("scan reported %d findings for a file holding only a publishable key: %+v", len(hits), hits)
+	}
+}
+
 // Both signals are required. Either alone names something that is not a
 // credential, or misses one that is.
 func TestTheCatalogIsOnlyConsultedAboutAVariableThatHoldsASecret(t *testing.T) {
@@ -146,13 +168,18 @@ func TestTheCatalogIsOnlyConsultedAboutAVariableThatHoldsASecret(t *testing.T) {
 	}
 }
 
-// Routing signs receipts with a key that is not on the machine being
-// recorded, so it needs an account. Saying that with the list already on
-// screen is the difference between an answer and a sign-up wall.
+// The look needs no account, and is never withheld until sign-in. Run with
+// no terminal and no --yes — which is how a test runs it — it reports, then
+// refuses to move anything rather than starting a sign-in nobody can
+// finish.
 func TestConnectWithoutAnAccountStillReportsAndThenExplains(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("LYNTWAY_API_KEY", "")
+	prevTTY := stdinIsTerminal
+	stdinIsTerminal = func() bool { return false }
+	defer func() { stdinIsTerminal = prevTTY }()
 
 	dir := projectWithKeys(t)
 	prev, _ := os.Getwd()
@@ -166,15 +193,12 @@ func TestConnectWithoutAnAccountStillReportsAndThenExplains(t *testing.T) {
 	stdout = &buf
 	defer func() { stdout = prevOut }()
 
-	if err := connectCommand(nil); err != nil {
-		t.Fatalf("connect refused to run without an account: %v", err)
+	if err := connectCommand(nil); !errors.Is(err, errNoTerminal) {
+		t.Fatalf("err = %v, want the refusal to move keys with nobody to ask", err)
 	}
 	out := buf.String()
 	if !strings.Contains(out, "Stripe key") {
 		t.Fatalf("the findings were withheld until sign-in:\n%s", out)
-	}
-	if !strings.Contains(out, "Routing needs an account") {
-		t.Fatalf("it did not say why routing stopped:\n%s", out)
 	}
 	// It must not have changed anything on the way to saying so.
 	body, err := os.ReadFile(filepath.Join(dir, ".env"))

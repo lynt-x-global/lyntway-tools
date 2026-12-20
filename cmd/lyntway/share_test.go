@@ -248,3 +248,49 @@ func lastLine(t *testing.T, text string) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
 }
+
+// A receipt for traffic its issuer was only told about says "allow, full"
+// whatever the device did, and this summary is what somebody reads before
+// pasting the link. The December 2026 acceptance walk found every reading of
+// such a receipt stopping at "allow"; this one now prints the device's own
+// account under its own label, and leaves an observed receipt as it was.
+func TestTheSummaryOfAnAttestedReceiptSaysWhatWasReported(t *testing.T) {
+	attested := func(reported string) string {
+		return `{"version":"lyntway-receipt/1","id":"rcpt_att",` +
+			`"issuer":{"key_id":"local-abc"},"chain":{"id":"t/lyntway-proxy","seq":0},` +
+			`"action":{"surface":"model","direction":"request","method":"reported by lyntway-proxy","destination":"127.0.0.1:11434"},` +
+			`"content":{"algorithm":"sha-256","input_digest":"aa","bytes":45,"subject":"telemetry"},` +
+			`"governance":{"mode":"full","decision":"allow"},` +
+			`"evidence":{"provenance":"attested","vantage":"lyntway-proxy"` + reported + `},` +
+			`"signature":{"algorithm":"ed25519","key_id":"local-abc","canonicalization":"jcs","value":"c2ln"}}`
+	}
+	summary := func(receipt string) string {
+		var out bytes.Buffer
+		if err := runShare(shareOptions{File: shareFixture(t, receipt), Origin: "https://lyntway.com"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	text := summary(attested(`,"reported":{"decision":"tokenize","findings":[{"class":"pci.card_number","count":1,"decision":"tokenize"}]}`))
+	for _, want := range []string{
+		"  decision  allow, governance full  (the issuer's own, about a record of the traffic, not the traffic itself)\n",
+		"  reported  tokenize  [lyntway-proxy's own report; the issuer did not see this traffic]\n",
+		"  reported  Payment card number (pci.card_number) ×1 → tokenize\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the summary does not say %q:\n%s", want, text)
+		}
+	}
+
+	// Silence is stated, or "allow" stands alone again.
+	if text := summary(attested("")); !strings.Contains(text, "  reported  no decision — lyntway-proxy did not say what it did") {
+		t.Errorf("an attested receipt with no report says nothing about it:\n%s", text)
+	}
+
+	// An observed receipt has one account, and its line is unchanged.
+	text = summary(fakeReceipt("rcpt_obs", 1))
+	if !strings.Contains(text, "  decision  block, governance full\n") || strings.Contains(text, "reported  ") {
+		t.Errorf("an observed receipt's summary changed:\n%s", text)
+	}
+}

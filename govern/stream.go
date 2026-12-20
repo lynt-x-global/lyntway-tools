@@ -1,10 +1,11 @@
 package govern
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/lynt-x-global/lyntway-tools/detect"
@@ -69,6 +70,27 @@ const MaxStreamBuffer = 256 << 10
 // have released something the policy refuses.
 var ErrStreamUnsafe = errors.New("govern: stream stopped; the remainder could not be released safely")
 
+// ErrStreamUnresolved means the stream was cut because more was being
+// held back than this relay will hold, and it is not ErrStreamUnsafe.
+//
+// It was. The two were one error, and every relay answered it by telling
+// the caller the rest had been "withheld by policy" — over a stream in
+// which no policy had refused anything. What happened is narrower and
+// duller: something that might be the start of a credential appeared,
+// nothing may be released past it until it either becomes one or does
+// not, and it did neither within MaxStreamBuffer. No rule matched. The
+// receipt for it must not say block, and the caller is owed the real
+// reason.
+//
+// The same is true of a value that will not end. Release stops before a
+// match lying across the release point so that a value is never let go in
+// part (wholeEnd), and a match that keeps growing — an address extended by
+// ".cc" for ever, a token with no length limit — kept release stopped with
+// no bound at all, because no refusing class was involved and so
+// MaxStreamBuffer was never asked. It is asked now, and the answer is this
+// error.
+var ErrStreamUnresolved = errors.New("govern: stream stopped; something held back did not resolve within what can be held back")
+
 // StreamGovernor governs text arriving in pieces.
 //
 // Not safe for concurrent use by design: a stream is ordered, and allowing
@@ -119,8 +141,25 @@ type StreamGovernor struct {
 	findings map[detect.Class]*streamFinding
 
 	// frozenAt marks where emission stopped because a refusing class may
-	// begin there. Negative means nothing is frozen.
+	// begin there. Negative means nothing is frozen. Worked out afresh on
+	// every write: what froze it may since have turned out to be a word.
 	frozenAt int
+
+	// alive is each refusing rule's program run over the buffer so far,
+	// by the rule's position in the ruleset. It describes the buffer as it
+	// stands, so it is dropped whenever the front of the buffer is
+	// released. See streamalive.go.
+	alive map[int]*MatchUnderWay
+
+	// scan is the ruleset run over the buffer as it grows, so that a write
+	// costs what arrived rather than everything held. It answers exactly
+	// what Scan would for the whole buffer, and is reset with alive
+	// whenever the front of the buffer is released. See detect/growing.go.
+	scan *detect.GrowingScan
+	// scanWhole makes held scan the whole buffer on every write, the way it
+	// was done before detect.GrowingScan, so a test can hold the two to the
+	// same answers. Never set outside tests.
+	scanWhole bool
 
 	// restoring reverses substitution instead of applying it, for a stream
 	// travelling back to the party whose data it is.
@@ -134,6 +173,46 @@ type StreamGovernor struct {
 	// as a degraded component: the findings alone would say log_only and
 	// read as a policy that never asked for substitution.
 	tokenizeFailed bool
+
+	// context is what kind of text the stream is, which decides the form
+	// a restored value takes. See TextContext.
+	context TextContext
+
+	// observe means nothing is substituted: findings are recorded, a
+	// refusal still cuts the stream, and every value goes out as it
+	// arrived. See WithObserveOnly.
+	observe bool
+
+	// approved is the values a person already approved in this exchange.
+	// See WithApproved.
+	approved approvedValues
+}
+
+// TextContext is what kind of text a stream carries, as far as putting a
+// value back into it is concerned.
+type TextContext int
+
+const (
+	// TextRaw is bytes as they travel: nothing is known about what
+	// surrounds a value, so it goes back exactly as it was stored.
+	TextRaw TextContext = iota
+	// TextPlain is prose: the answer or the reasoning of a model, already
+	// decoded out of the event that carried it. A restored value goes in
+	// as the text it stands for, because whoever encodes the event again
+	// will escape it — and a value stored escaped would otherwise be
+	// escaped twice.
+	TextPlain
+	// TextJSON is the text of a JSON document — a tool call's arguments —
+	// so a restored value lands inside a JSON string and has to be legal
+	// there.
+	TextJSON
+)
+
+// WithTextContext says what kind of text the stream is.
+func WithTextContext(context TextContext) StreamOption {
+	return func(s *StreamGovernor) {
+		s.context = context
+	}
 }
 
 // StreamOption adjusts how a stream is governed. The zero configuration
@@ -183,6 +262,58 @@ func WithKeyID(keyID string) StreamOption {
 	}
 }
 
+// WithObserveOnly governs the stream without substituting anything in it:
+// what Request.Inspect is to content read whole.
+//
+// It exists for witness mode. A tenant in witness mode is promised that
+// nothing is substituted — they already pay somebody to guard the door,
+// and this service watches and signs. The buffered path kept that promise
+// and the streamed path did not know it had been made: it substituted
+// every value in a reply the policy says to tokenise. In witness mode that
+// is every value, the caller's own included, because nothing was
+// substituted on the way out and so nothing in the reply is recognised as
+// coming home. The same reply was returned as it was sent with stream
+// off and rewritten with it on.
+//
+// Refusals stand, as they do everywhere in witness mode: a class the
+// policy blocks still cuts the stream. Tokens this scope issued earlier
+// are still restored, which substitutes nothing.
+func WithObserveOnly(observe bool) StreamOption {
+	return func(s *StreamGovernor) {
+		s.observe = observe
+	}
+}
+
+// WithApproved names the values a person has already approved the release
+// of in this exchange, so the reply to an approved request is not cut for
+// repeating one. See decideSpan in policy.go. A value that is not among
+// them is held or refused exactly as before, the same class included.
+func WithApproved(values []ApprovedValue) StreamOption {
+	return func(s *StreamGovernor) {
+		s.approved = approvedSet(values)
+	}
+}
+
+// decideSpan is decide for one span, given what was approved.
+func (s *StreamGovernor) decideSpan(sp detect.Span) receipt.Decision {
+	return decideSpan(s.policy, s.target, s.keyID, sp, s.approved)
+}
+
+// WithJSONStringContext says the stream is the text of a JSON document,
+// so a value restored into it must be legal inside a JSON string.
+//
+// A tool call's arguments arrive as JSON written out a fragment at a time.
+// Restoring puts the caller's own value where the token was, byte for
+// byte, which is right for prose and wrong here when the value holds a
+// quote, a backslash or a line break: the document stops parsing and the
+// customer's tool fails on arguments this service broke.
+//
+// The value is decoded to the text it stands for and then escaped once,
+// by the rule in restore.go: a value substituted out of a JSON request
+// body was captured already escaped, and escaping that a second time would
+// hand the tool literal backslashes.
+func WithJSONStringContext() StreamOption { return WithTextContext(TextJSON) }
+
 // NewStreamGovernor starts governing a stream on its way out.
 //
 // Sensitive values found in it are substituted, because the reader is
@@ -216,12 +347,12 @@ type streamFinding struct {
 	detector string
 }
 
-// note records a span against its class at the confidence it matched with.
+// note records a span against its class, with what was done about it.
 //
-// The confidence is the whole point: it is what decides whether release()
-// substitutes the value, so it is what the receipt must report.
-func (s *StreamGovernor) note(sp detect.Span) {
-	d := s.decide(sp.Class, sp.Confidence)
+// d is the caller's to say, because only the caller knows: the policy's
+// decision at the span's confidence for a value that was refused or
+// substituted, and log_only for one that went out as it arrived.
+func (s *StreamGovernor) note(sp detect.Span, d receipt.Decision) {
 	f, ok := s.findings[sp.Class]
 	if !ok {
 		f = &streamFinding{decision: d}
@@ -235,14 +366,6 @@ func (s *StreamGovernor) note(sp detect.Span) {
 	// strongest action any of its spans triggered — the same rule the
 	// buffered path applies.
 	f.decision = strongest(f.decision, d)
-}
-
-// released marks a class as having gone out unsubstituted after a
-// tokenisation failure, so the receipt stops claiming it was substituted.
-func (s *StreamGovernor) noteReleasedVerbatim(class detect.Class) {
-	if f, ok := s.findings[class]; ok && f.decision == receipt.DecisionTokenize {
-		f.decision = receipt.DecisionLogOnly
-	}
 }
 
 func (s *StreamGovernor) decide(class detect.Class, conf detect.Confidence) receipt.Decision {
@@ -279,30 +402,74 @@ func (s *StreamGovernor) Write(chunk []byte) ([]byte, error) {
 	}
 	s.buffer = append(s.buffer, chunk...)
 
+	// Everything below asks what the rules find in the buffer, and it is
+	// asked once. It was asked twice per write, once to look for a refusal
+	// and once to find where release may stop, each time of the whole
+	// buffer: while a key block's opening held release, a quarter of a
+	// megabyte arriving in kilobyte writes was scanned whole five hundred
+	// times, twenty-four seconds of CPU for one reply.
+	spans := s.held()
+
 	// A completed refusing match ends the stream. Checked over the whole
 	// buffer rather than the releasable part, because the point is to stop
 	// before those bytes are ever released.
-	if s.cutForRefused() {
+	if s.cutForRefused(spans) {
 		return nil, ErrStreamUnsafe
 	}
 
-	// A marker for a refusing class freezes emission at its position. The
-	// rule may not have matched yet — that is exactly why the bytes cannot
-	// be released.
-	if s.frozenAt < 0 {
-		if at := s.firstRefusedMarker(s.buffer); at >= 0 {
-			s.frozenAt = at
-		}
-	}
+	// A refusing class that may be arriving freezes emission where it
+	// would begin. The rule has not matched yet — that is exactly why the
+	// bytes cannot be released.
+	//
+	// Asked again on every write. It was asked once, and the answer kept
+	// for the life of the stream: whatever froze release went on freezing
+	// it after it had turned out to open a value a person already
+	// approved, or to be three words in a sentence about keys, and the
+	// rest of the reply arrived in one piece at the end.
+	s.frozenAt = s.firstRefusedMarker(s.buffer, spans)
 
-	if len(s.buffer) > MaxStreamBuffer {
+	// The bound is on what is HELD, which is what it was written to
+	// bound: text frozen behind a marker that never resolves. It was
+	// applied to everything that had arrived and not yet been looked at,
+	// so one event carrying more than the bound in a single piece — a
+	// long tool result, a reply from a server that does not stream in
+	// fragments — was cut although nothing in it was being held for
+	// anything, and all of it would have been released on the next line.
+	if s.frozenAt >= 0 && len(s.buffer)-s.frozenAt > MaxStreamBuffer {
 		// Held too long for a match that never arrived. Releasing now
 		// would release exactly what was withheld for cause.
 		s.stopped, s.truncated = true, true
-		return nil, fmt.Errorf("%w: held %d bytes without resolving", ErrStreamUnsafe, len(s.buffer))
+		return nil, fmt.Errorf("%w: held %d bytes", ErrStreamUnresolved, len(s.buffer)-s.frozenAt)
 	}
 
-	return s.release(s.safeEnd()), nil
+	end := s.wholeEnd(s.safeEnd(), spans)
+	if held := len(s.buffer) - max(end, 0); held > MaxStreamBuffer && end < s.safeEnd() {
+		// Held back past the bound for a value lying across the release
+		// point that has not ended. Releasing up to the point would let the
+		// value go in part, unread as a whole, which is what wholeEnd exists
+		// to prevent; holding on has no end. So the stream stops, as it does
+		// for a credential that never resolves, and says so.
+		s.stopped, s.truncated = true, true
+		return nil, fmt.Errorf("%w: held %d bytes for a value that had not ended", ErrStreamUnresolved, len(s.buffer)-end)
+	}
+	return s.release(end), nil
+}
+
+// held is what the rules find in the buffer as it stands: Scan of all of
+// it, done incrementally.
+func (s *StreamGovernor) held() []detect.Span {
+	if s.scan == nil {
+		s.scan = s.ruleset.NewGrowingScan()
+	}
+	// Plain Scan, not ScanDecoded: this buffer grows as bytes arrive and a
+	// prefix is released once nothing in it can still become a finding. A
+	// base64 run is undecidable until it ends and a value decoded across a
+	// released boundary cannot be put back. See decoded.go.
+	spans := s.scan.Scan(s.buffer)
+	if s.scanWhole {
+		spans = s.ruleset.Scan(s.buffer)
+	}
+	return spans
 }
 
 // withinRestored reports whether a span sits inside a value this scope just
@@ -317,6 +484,47 @@ func withinRestored(sp detect.Span, marks []tokenize.Restored) bool {
 	return false
 }
 
+// wholeEnd moves a release point back so that it does not fall inside a
+// value.
+//
+// The lookback keeps the last of the buffer back so that a value still
+// arriving is not released in part. It did nothing about the value that
+// has arrived whole and happens to lie across the release point: the
+// buffer was cut there, the first half was governed as text with nothing
+// in it and released, and the second half was governed next time as text
+// with nothing in it. A card number in the middle of a long reply went
+// out intact with no finding, and a substitute in the same place went out
+// unrestored — one position in every few hundred bytes of any stream
+// longer than the lookback. Short replies never showed it, because all of
+// a short reply is released at once when it ends, and every test of this
+// was short.
+//
+// So the cut is made before whatever lies across it: a match of any rule,
+// or a substitute this scope would put back. Moving it can uncover an
+// earlier value lying across the new point, so it is repeated until it
+// settles; each step moves strictly back, so it does.
+func (s *StreamGovernor) wholeEnd(end int, spans []detect.Span) int {
+	if end <= 0 || end >= len(s.buffer) {
+		return end
+	}
+	var ranges [][2]int
+	for _, sp := range spans {
+		ranges = append(ranges, [2]int{sp.Start, sp.End})
+	}
+	if s.restoring && s.scope != nil {
+		ranges = append(ranges, s.scope.Substitutes(s.buffer)...)
+	}
+	for moved := true; moved && end > 0; {
+		moved = false
+		for _, r := range ranges {
+			if r[0] < end && end < r[1] {
+				end, moved = r[0], true
+			}
+		}
+	}
+	return end
+}
+
 // safeEnd is how far into the buffer it is safe to release.
 func (s *StreamGovernor) safeEnd() int {
 	end := len(s.buffer) - StreamLookback
@@ -327,6 +535,30 @@ func (s *StreamGovernor) safeEnd() int {
 		return 0
 	}
 	return end
+}
+
+// Whole governs one complete text: a reply read whole, or one string of
+// it. The governor must be new, and is finished afterwards.
+//
+// Nothing is held back, because nothing more can arrive, and nothing is
+// bounded, because the caller already holds all of it — the limit on what
+// a stream may hold exists to stop content that never resolves from
+// holding a connection open, and there is no connection here to hold.
+// ErrStreamUnsafe means the text carries something the policy refuses to
+// release, and none of it is returned.
+func (s *StreamGovernor) Whole(text []byte) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.stopped {
+		return nil, ErrStreamUnsafe
+	}
+	s.buffer = append(s.buffer, text...)
+	if s.cutForRefused(s.held()) {
+		return nil, ErrStreamUnsafe
+	}
+	s.stopped = true
+	return s.release(len(s.buffer)), nil
 }
 
 // Close governs and releases whatever remains.
@@ -340,7 +572,7 @@ func (s *StreamGovernor) Close() ([]byte, error) {
 	if s.stopped {
 		return nil, ErrStreamUnsafe
 	}
-	if s.frozenAt >= 0 && s.cutForRefused() {
+	if s.frozenAt >= 0 && s.cutForRefused(s.held()) {
 		return nil, ErrStreamUnsafe
 	}
 	s.stopped = true
@@ -367,7 +599,9 @@ func (s *StreamGovernor) release(end int) []byte {
 	// the first time — the marks are how the difference survives.
 	var restoredRanges []tokenize.Restored
 	if s.restoring && s.scope != nil {
-		if restored, marks, err := s.scope.RestoreMarking(segment); err == nil {
+		// In the form the text needs: as it stands for bytes nobody
+		// parses, decoded for prose, escaped for a JSON document.
+		if restored, marks, err := restoreInContext(s.scope, segment, s.context); err == nil {
 			out, restoredRanges = restored, marks
 		}
 		// A failure leaves the tokens in place. Useless to the caller, but
@@ -375,11 +609,11 @@ func (s *StreamGovernor) release(end int) []byte {
 		// matters.
 	}
 
+	// Plain Scan, for the reason held gives; see decoded.go.
 	spans := s.ruleset.Scan(out)
-	for _, sp := range spans {
-		s.note(sp)
-	}
 
+	// Which values are substituted here, if any.
+	//
 	// On the way back, two kinds of value sit in the same sentence and need
 	// opposite handling. What this scope issued has just been restored and
 	// belongs to the caller, so substituting it again would hand somebody
@@ -388,67 +622,97 @@ func (s *StreamGovernor) release(end int) []byte {
 	// value — a model that returns a card number nobody sent it is exactly
 	// the case this must not wave through.
 	//
-	// Both are still counted above, so the receipt describes the whole
-	// reply rather than the half that was acted on.
-	if s.restoring && s.scope != nil && len(spans) > 0 {
-		var fresh []detect.Span
-		for _, sp := range spans {
-			if !withinRestored(sp, restoredRanges) {
-				fresh = append(fresh, sp)
-			}
-		}
-		if len(fresh) > 0 {
-			var toTokenize []detect.Span
-			for _, sp := range fresh {
-				if s.decide(sp.Class, sp.Confidence) == receipt.DecisionTokenize {
-					toTokenize = append(toTokenize, sp)
-				}
-			}
-			if len(toTokenize) > 0 {
-				if applied, err := s.scope.Apply(out, toTokenize); err == nil {
-					out = applied
-				} else {
-					// The value is about to go out as it arrived. The
-					// receipt must not go on saying tokenize.
-					for _, sp := range toTokenize {
-						s.noteReleasedVerbatim(sp.Class)
-					}
-				}
-			}
-		}
+	// On the way out everything the policy says to tokenise is. With no
+	// scope there is nowhere to record a substitution, and in observe mode
+	// none is wanted: nothing is substituted in either.
+	//
+	// One more kind of value sits in what passes: this service's own
+	// placeholder. A model echoes the one it was sent; a scope that keeps
+	// no mappings cannot restore it, and one that does not know it — it
+	// came from another conversation, or is simply an address from a
+	// documentation range — leaves it where it is. It keeps the format of
+	// what it stands for, so a rule matches it. Until 9 December 2026 it
+	// was then taken for something the far end invented and substituted a
+	// second time; after that it was left alone but still counted, as a
+	// card number or an address found in the reply. It is neither. It is
+	// not anybody's data, it is not substituted, and it is not a finding,
+	// here or anywhere else.
+	ownSubstitute := make([]bool, len(spans))
+	for i, sp := range spans {
+		ownSubstitute[i] = sp.Start >= 0 && sp.End <= len(out) && sp.Start < sp.End &&
+			s.scope.IsSubstitute(string(out[sp.Start:sp.End])) &&
+			!(s.restoring && withinRestored(sp, restoredRanges))
 	}
-
-	if !s.restoring && s.scope != nil && len(spans) > 0 {
-		var toTokenize []detect.Span
-		for _, sp := range spans {
-			if s.decide(sp.Class, sp.Confidence) == receipt.DecisionTokenize {
+	var toTokenize []detect.Span
+	if s.scope != nil && !s.observe {
+		for i, sp := range spans {
+			if s.restoring && withinRestored(sp, restoredRanges) {
+				continue
+			}
+			if ownSubstitute[i] {
+				continue
+			}
+			if s.decideSpan(sp) == receipt.DecisionTokenize {
 				toTokenize = append(toTokenize, sp)
 			}
 		}
-		if len(toTokenize) > 0 {
-			if applied, err := s.scope.Apply(segment, toTokenize); err == nil {
-				out = applied
-			} else {
-				// The segment goes out unchanged rather than being
-				// dropped, which is a deliberate choice about a stream
-				// already in flight. What was not deliberate is that the
-				// receipt kept reporting the class as tokenize, so it
-				// claimed a substitution over a value the caller received
-				// in full. The comment here used to say the discrepancy
-				// was "visible rather than silent"; nothing made it
-				// visible. Now the finding reads log_only, which is what
-				// happened, and the component below marks the stream
-				// degraded so the receipt does not read as a clean run.
-				for _, sp := range toTokenize {
-					s.noteReleasedVerbatim(sp.Class)
-				}
-				s.tokenizeFailed = true
+	}
+	substituted := false
+	if len(toTokenize) > 0 {
+		if applied, err := s.scope.Apply(out, toTokenize); err == nil {
+			out, substituted = applied, true
+		} else {
+			// The segment goes out unchanged rather than being dropped,
+			// which is a deliberate choice about a stream already in
+			// flight. The findings below then read log_only, which is
+			// what happened to the bytes — and is also what a policy that
+			// never asked for substitution looks like, so the failure is
+			// carried separately and the receipt is marked degraded.
+			s.tokenizeFailed = true
+		}
+	}
+
+	// Every span is counted, restored or not, so the receipt describes the
+	// whole reply rather than the half that was acted on. What it is
+	// counted as is what was done to it. Until 9 December 2026 that was
+	// what the policy would do at the span's confidence, whether or not it
+	// was done: a value restored to its owner was recorded as tokenize —
+	// on a reply, where the reader takes that to mean it was substituted
+	// on the way back — and the console counted it as something prevented.
+	// A value that left as it arrived is log_only, by that word's own
+	// definition.
+	//
+	// And what was done by a scope that keeps no mappings is redact, not
+	// tokenize: the schema defines tokenisation as reversible, and the
+	// buffered path has said redact for a one-way scope since it existed.
+	// A stream said tokenize, so the same account's receipts promised a
+	// recovery on stream=true that they correctly denied without it.
+	for i, sp := range spans {
+		if ownSubstitute[i] {
+			continue
+		}
+		d := s.decideSpan(sp)
+		if d == receipt.DecisionTokenize || d == receipt.DecisionRedact {
+			acted := substituted && d == receipt.DecisionTokenize && !ownSubstitute[i] &&
+				!(s.restoring && withinRestored(sp, restoredRanges))
+			switch {
+			case !acted:
+				d = receipt.DecisionLogOnly
+			case !s.scope.Reversible():
+				d = receipt.DecisionRedact
 			}
 		}
+		s.note(sp, d)
 	}
 
 	s.released = append(s.released, out...)
 	s.buffer = append([]byte(nil), s.buffer[end:]...)
+	// Positions in the buffer have moved, and what was read of it began
+	// with bytes that are no longer there.
+	s.alive = nil
+	if s.scan != nil {
+		s.scan.Reset()
+	}
 	if s.frozenAt >= 0 {
 		s.frozenAt -= end
 		if s.frozenAt < 0 {
@@ -509,11 +773,11 @@ func (s *StreamGovernor) Findings() []receipt.Finding {
 }
 
 // refusedSpans returns the completed matches the policy refuses to
-// release.
-func (s *StreamGovernor) refusedSpans(content []byte) []detect.Span {
+// release, among what the rules found.
+func (s *StreamGovernor) refusedSpans(spans []detect.Span) []detect.Span {
 	var out []detect.Span
-	for _, sp := range s.ruleset.Scan(content) {
-		switch s.decide(sp.Class, sp.Confidence) {
+	for _, sp := range spans {
+		switch s.decideSpan(sp) {
 		case receipt.DecisionBlock, receipt.DecisionRequireApproval:
 			out = append(out, sp)
 		}
@@ -528,39 +792,121 @@ func (s *StreamGovernor) refusedSpans(content []byte) []detect.Span {
 // are never released — so before this the receipt for a cut stream carried
 // no trace of the credential that cut it. The refused spans sit past the
 // frozen point, so none of them has been counted before.
-func (s *StreamGovernor) cutForRefused() bool {
-	refused := s.refusedSpans(s.buffer)
+func (s *StreamGovernor) cutForRefused(spans []detect.Span) bool {
+	refused := s.refusedSpans(spans)
 	if len(refused) == 0 {
 		return false
 	}
 	for _, sp := range refused {
-		s.note(sp)
+		d := s.decideSpan(sp)
+		if d == receipt.DecisionRequireApproval {
+			// A stream cannot be parked while somebody decides. It is cut,
+			// which is a refusal, and the finding says what was done and
+			// not what the policy would have asked for had there been
+			// anybody to ask.
+			d = receipt.DecisionBlock
+		}
+		s.note(sp, d)
 	}
 	s.stopped, s.truncated = true, true
 	return true
 }
 
 // firstRefusedMarker finds the earliest position where a refusing class
-// might begin.
+// may be arriving: where a match would begin that has not completed, could
+// still complete, and has got as far as one of the rule's markers.
 //
-// Uses the literal prefilters the rules already carry. A marker is not a
-// match — it is the point beyond which releasing would risk releasing part
-// of something the policy refuses, which is precisely when to stop.
-func (s *StreamGovernor) firstRefusedMarker(content []byte) int {
-	text := string(content)
+// The marker is what makes it worth asking — a literal the rule cannot
+// match without, found at memory speed. It does not answer the question.
+// Whether a match is under way is asked of the rule itself (streamalive.go),
+// and a marker no match could still be built around holds nothing.
+func (s *StreamGovernor) firstRefusedMarker(content []byte, spans []detect.Span) int {
 	earliest := -1
 
-	for _, rule := range s.ruleset.Rules() {
+	// A marker inside a value already approved is not the start of
+	// anything to hold.
+	var cleared [][2]int
+	if s.approved != nil {
+		for _, sp := range spans {
+			if s.approved.has(sp) {
+				cleared = append(cleared, [2]int{sp.Start, sp.End})
+			}
+		}
+	}
+	inCleared := func(at int) bool {
+		for _, r := range cleared {
+			if at >= r[0] && at < r[1] {
+				return true
+			}
+		}
+		return false
+	}
+
+	for i, rule := range s.ruleset.Rules() {
 		switch s.decide(rule.Class, rule.Confidence) {
 		case receipt.DecisionBlock, receipt.DecisionRequireApproval:
 		default:
 			continue
 		}
+		// The last marker that is not inside an approved value: a match
+		// under way that began at or before any marker contains the last
+		// one too.
+		//
+		// The last occurrence in the whole buffer is found by reading only
+		// what arrived since the last write; it was a search of all of it,
+		// per marker per write, a tenth of the cost of a long hold.
+		last := -1
 		for _, marker := range rule.Prefilter {
-			if at := strings.Index(text, marker); at >= 0 && (earliest < 0 || at < earliest) {
-				earliest = at
+			for upto := len(content); upto > 0; {
+				var at int
+				if upto == len(content) {
+					at = s.scan.LastIndex(content, marker)
+				} else {
+					at = bytes.LastIndex(content[:upto], []byte(marker))
+				}
+				if at < 0 {
+					break
+				}
+				if !inCleared(at) {
+					if at > last {
+						last = at
+					}
+					break
+				}
+				upto = at + len(marker) - 1
 			}
+		}
+		if last < 0 {
+			continue
+		}
+		begins := s.matchUnderWay(i, rule.Pattern, content)
+		if begins < 0 || begins > last {
+			// No match that has reached a marker can still complete.
+			continue
+		}
+		if earliest < 0 || begins < earliest {
+			earliest = begins
 		}
 	}
 	return earliest
+}
+
+// matchUnderWay returns where in content the earliest match of a rule
+// that could still complete began, or -1 when there is none. A pattern
+// that cannot be followed is taken to be under way from the start: what
+// cannot be answered is held.
+func (s *StreamGovernor) matchUnderWay(rule int, pattern *regexp.Regexp, content []byte) int {
+	state, ok := s.alive[rule]
+	if !ok {
+		state = followPattern(pattern)
+		if state == nil {
+			return 0
+		}
+		if s.alive == nil {
+			s.alive = make(map[int]*MatchUnderWay)
+		}
+		s.alive[rule] = state
+	}
+	state.Read(content)
+	return state.Earliest()
 }

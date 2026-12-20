@@ -196,9 +196,26 @@ type migrateOptions struct {
 	// the one that changes nothing another project depends on.
 	Keep bool
 
+	// UseStored is a third answer to that question: leave the stored key as
+	// it is, and point this file at Lyntway anyway, so the gateway uses the
+	// key the organisation already holds. Nothing is uploaded for that
+	// provider and nothing on the server changes; the file's own value is
+	// kept only in the backup. With Keep, it is what `connect --yes` does —
+	// before it, --yes against an account that already held the key ended
+	// "Nothing was changed", which is the one outcome nobody ran it for.
+	UseStored bool
+
 	// Started is when the command began, so the receipt line at the end
 	// can say how long the whole thing took. Zero means now.
 	Started time.Time
+
+	// Only, when set, limits the migration to the keys it admits. It is
+	// how `connect` keeps its question honest: the person agreed to move
+	// the keys they were shown, counted before signing in, and the server
+	// can extend what a *_API_KEY variable matches once it is asked. A key
+	// that appeared only then was not part of the yes, so it is listed and
+	// left where it is rather than sent.
+	Only func(candidate) bool
 }
 
 func keysMigrate(args []string) error {
@@ -278,6 +295,16 @@ func flagsFirst(fs *flag.FlagSet, args []string) []string {
 
 // runMigrate is the whole of `keys migrate` after the flags are read.
 func runMigrate(dir string, c config, opts migrateOptions) error {
+	_, err := migrateProject(dir, c, opts)
+	return err
+}
+
+// migrateProject is runMigrate, returning the keys whose files were
+// rewritten — which is what `connect` needs to know before it can test
+// anything, and which is not the same as the keys stored: a key the
+// server took and whose file then failed to rewrite is not in use by
+// anything.
+func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, error) {
 	if opts.Started.IsZero() {
 		opts.Started = time.Now()
 	}
@@ -286,16 +313,16 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 	// reported before anything else is said.
 	extra, err := serverUpstreams(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stored, err := storedProviderKeys(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	found, err := findCandidates(dir, extra, c.Key)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var plan []candidate
@@ -305,6 +332,9 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 		for _, it := range found {
 			if it.File != file {
 				continue
+			}
+			if it.Skip == "" && opts.Only != nil && !opts.Only(it) {
+				it.Skip = "not one of the keys you agreed to move; left as it is"
 			}
 			if it.Skip != "" {
 				fmt.Fprintf(stdout, "    · %-24s %s\n", it.Var, it.Skip)
@@ -320,14 +350,14 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 	}
 	if len(plan) == 0 {
 		fmt.Fprintln(stdout, "\nNothing to migrate.")
-		return nil
+		return nil, nil
 	}
 
 	fmt.Fprintf(stdout, "\nEach key is stored with %s and the variable is rewritten to your Lyntway key.\n", c.Origin)
 	fmt.Fprintln(stdout, "A backup is written beside each file; that backup is the only place the original value is kept.")
 	if !opts.Yes && !ask("\nGo ahead? [y/N] ") {
 		fmt.Fprintln(stdout, "Nothing was changed.")
-		return nil
+		return nil, nil
 	}
 
 	// A key the server already holds is replaced only with consent, and
@@ -341,9 +371,27 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 	// (bound first, account-wide second), so the second project's .env
 	// must carry its own key.
 	var projKey *projectKey
+	// useHeld are the upstreams whose stored key this run points files at
+	// rather than replaces.
+	useHeld := map[string]bool{}
 	kept := plan[:0]
 	for _, it := range plan {
 		if held, ok := stored[it.Upstream]; ok && !opts.Replace {
+			// Only the same key, by its tail. A different stored key means
+			// this project ran on a credential the organisation does not
+			// use, and pointing it at the stored one would change which
+			// account its calls are billed to without anybody choosing that.
+			if opts.Keep && opts.UseStored && held.Last4 == it.last4() {
+				useHeld[it.Upstream] = true
+				kept = append(kept, it)
+				continue
+			}
+			if opts.Keep && opts.UseStored {
+				fmt.Fprintf(stdout, "  · %s left as it is: the server holds a different %s key (…%s, this file has …%s).\n"+
+					"      Nothing is sent and nothing is replaced; run with --replace to store this one instead.\n",
+					it.Var, it.Upstream, held.Last4, it.last4())
+				continue
+			}
 			if opts.Keep {
 				fmt.Fprintf(stdout, "  · %s left as it is\n", it.Var)
 				continue
@@ -367,6 +415,11 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 				kept = append(kept, it)
 				continue
 			}
+			if ask(fmt.Sprintf("Point %s at Lyntway and use the %s key it already stores (…%s), sending nothing? [y/N] ", it.Var, it.Upstream, held.Last4)) {
+				useHeld[it.Upstream] = true
+				kept = append(kept, it)
+				continue
+			}
 			fmt.Fprintf(stdout, "  · %s left as it is\n", it.Var)
 			continue
 		}
@@ -375,7 +428,7 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 	plan = kept
 	if len(plan) == 0 {
 		fmt.Fprintln(stdout, "Nothing was changed.")
-		return nil
+		return nil, nil
 	}
 
 	fmt.Fprintln(stdout)
@@ -384,8 +437,23 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 	// the server refused would break the application it belongs to.
 	held := stored
 	stored = map[string]heldKey{}
-	var migrated []candidate
+	var migrated, uploaded []candidate
 	for _, it := range plan {
+		if useHeld[it.Upstream] {
+			// Nothing is sent: the request this file's SDK makes will
+			// carry the Lyntway key, and the gateway resolves the stored
+			// one for it. Said with both tails, because if they differ the
+			// value in this file is now in its backup and nowhere else.
+			h := held[it.Upstream]
+			same := "a different key from the one in this file, which stays only in the backup"
+			if h.Last4 == it.last4() {
+				same = "the same key this file held"
+			}
+			fmt.Fprintf(stdout, "  ✓ %-24s will use the %s key already stored (…%s), %s; nothing was uploaded\n",
+				it.Var, it.Upstream, h.Last4, same)
+			migrated = append(migrated, it)
+			continue
+		}
 		if done, ok := stored[it.Upstream]; ok {
 			// Two files with a key for the same upstream: the first is
 			// stored, and the second is rewritten to use it. Said out
@@ -409,7 +477,7 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 		}
 		status, raw, err := api(c, http.MethodPost, "/v1/keys/providers", body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if status != http.StatusOK && status != http.StatusCreated {
 			fmt.Fprintf(stdout, "  ✗ %-24s not stored: %s\n", it.Var, apiMessage(status, raw))
@@ -417,16 +485,17 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 		}
 		stored[it.Upstream] = heldKey{Last4: it.last4()}
 		migrated = append(migrated, it)
+		uploaded = append(uploaded, it)
 		fmt.Fprintf(stdout, "  ✓ %-24s stored for %s (…%s)\n", it.Var, it.Upstream, it.last4())
 	}
 	if len(migrated) == 0 {
 		fmt.Fprintln(stdout, "\nNo file was changed.")
-		return nil
+		return nil, nil
 	}
 
 	record, err := loadRecord()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// When a project key was created, the .env is rewritten with that key
 	// instead of the account-wide one. The gateway falls back from bound
@@ -436,6 +505,8 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 	if projKey != nil {
 		rewriteC.Key = projKey.Key
 	}
+	geminiWritten := false
+	var rewritten []candidate
 	for _, file := range sortedFiles(migrated) {
 		var items []candidate
 		for _, it := range migrated {
@@ -448,6 +519,10 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 			fmt.Fprintf(stdout, "  ✗ %s — %v\n", file, err)
 			continue
 		}
+		for _, it := range items {
+			geminiWritten = geminiWritten || it.Upstream == "gemini"
+		}
+		rewritten = append(rewritten, items...)
 		record.Files = append(record.Files, changedFile{Path: file, Backup: saved, At: time.Now().UTC().Format(time.RFC3339)})
 		fmt.Fprintf(stdout, "  ✓ %s rewritten\n      backup: %s\n", filepath.Base(file), filepath.Base(saved))
 	}
@@ -460,20 +535,37 @@ func runMigrate(dir string, c config, opts migrateOptions) error {
 		fmt.Fprintf(stdout, "  · no .gitignore here; keep the backups out of version control yourself\n")
 	}
 	if err := saveRecord(record); err != nil {
-		return err
+		return rewritten, err
 	}
 
-	fmt.Fprintln(stdout, "\nThe original values are in the backups and on the server, and nowhere else.")
+	if geminiWritten {
+		fmt.Fprintln(stdout)
+		fmt.Fprint(stdout, geminiCodeNote(gatewayURL(c.Origin, "gemini"), ""))
+	}
+
+	if len(useHeld) == 0 {
+		fmt.Fprintln(stdout, "\nThe original values are in the backups and on the server, and nowhere else.")
+	} else {
+		// A file pointed at a key the server already held sent nothing, so
+		// its own value is on the server only if it was the same key.
+		fmt.Fprintln(stdout, "\nThe original values are in the backups. Those stored this run are also on the server;")
+		fmt.Fprintln(stdout, "a value left for a key the server already held is in its backup and nowhere else.")
+	}
 	fmt.Fprintln(stdout, "Delete the backups when the application has been seen working. Undo with `lyntway undo`.")
 
-	migrationReceipt(c, migrated, opts.Started)
+	// The receipt is for keys that moved. A file pointed at a key the
+	// server already held moved nothing, and a record saying it did would
+	// be a record of something that did not happen.
+	if len(uploaded) > 0 {
+		migrationReceipt(c, uploaded, opts.Started)
+	}
 
 	// Suggest the git hook when the project is a git repo and the hook
 	// is not already installed, so a key pasted back is caught at commit.
 	if gitDir := findGitDir(dir); gitDir != "" && !gitHookInstalled(gitDir, "pre-commit", gitHookStart) {
 		fmt.Fprintln(stdout, "\nTip: run `lyntway hook install --git` to block commits that carry a provider key.")
 	}
-	return nil
+	return rewritten, nil
 }
 
 // projectKey is a Lyntway API key created for a single project.
@@ -785,7 +877,7 @@ func runSign(c config, id string, force, keychain bool) error {
 	registerPath := "/v1/keys/" + id + "/signing"
 	fmt.Fprintf(stdout, "\nRegistering it: POST %s%s\n", c.Origin, registerPath)
 	status, raw, err := doAPI(apiClient, c, previous, http.MethodPost, registerPath, body)
-	registered := false
+	registered, refusedByPlan := false, false
 	switch {
 	case err != nil:
 		fmt.Fprintf(stdout, "  ✗ %v\n", err)
@@ -794,10 +886,21 @@ func runSign(c config, id string, force, keychain bool) error {
 		fmt.Fprintf(stdout, "  ✓ registered; requests signed with this key are recorded as verified\n")
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		fmt.Fprintf(stdout, "  · %s does not register signing keys yet\n", c.Origin)
+	case status == http.StatusPaymentRequired:
+		// A plan boundary, in the server's own words: which plan this
+		// organisation is on and which one has the feature. What follows
+		// it must not be the curl line below — the same request would be
+		// refused the same way, and it read as though trying again later
+		// would work.
+		refusedByPlan = true
+		fmt.Fprintf(stdout, "  ✗ not registered: %s.\n", apiMessage(status, raw))
+		fmt.Fprintf(stdout, "\nThe key stays on this machine, and receipts `lyntway proxy` writes here are signed with it. "+
+			"This service does not check its signatures, so calls made with %s are recorded as they were before. "+
+			"Once the organisation's plan has it, run `lyntway keys sign --force`: that makes a new key and registers it.\n", id)
 	default:
 		fmt.Fprintf(stdout, "  ✗ not registered: %s\n", apiMessage(status, raw))
 	}
-	if !registered {
+	if !registered && !refusedByPlan {
 		encoded, _ := json.Marshal(body)
 		fmt.Fprintf(stdout, "\nUntil it is registered, signatures are sent and not checked. Register it later with:\n\n  curl -X POST %s%s \\\n    -H \"Authorization: Bearer $LYNTWAY_KEY\" -H 'Content-Type: application/json' \\\n    -d '%s'\n", c.Origin, registerPath, encoded)
 	}

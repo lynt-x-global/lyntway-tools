@@ -301,7 +301,7 @@ func deviceInstall(args []string) error {
 			fmt.Fprintln(stdout, "  The enrollment key was not accepted.")
 			fmt.Fprintln(stdout, "  Keys are single-use and expire after 5 minutes.")
 			fmt.Fprintln(stdout)
-			fmt.Fprintln(stdout, "  If you have dashboard access, generate a new key from On-Device → Enroll.")
+			fmt.Fprintln(stdout, "  If you have dashboard access, generate a new key from Machines → Enforcing → Enrol a machine.")
 			fmt.Fprintln(stdout, "  If you do not have access, contact your administrator.")
 			fmt.Fprintf(stdout, "  Support: support@lyntway.com\n")
 			return fmt.Errorf("enrollment failed: %w", err)
@@ -327,16 +327,35 @@ func deviceInstall(args []string) error {
 		return fmt.Errorf("device: no enrollment key, so there is nothing to install against")
 	}
 
-	// Save credentials so the agent binary can find them.
-	c := config{Origin: origin, Key: apiKey, KeyID: keyID}
-	if prev, err := loadConfig(); err == nil && prev.SigningKey != "" {
-		c.SigningKey = prev.SigningKey
-		if c.KeyID == "" {
-			c.KeyID = prev.KeyID
+	// A key issued by enrolment is the agent's, and is never saved as this
+	// CLI's own sign-in.
+	//
+	// It used to be: whatever key the install ended up with was written to
+	// ~/.lyntway/config.json "so the agent binary can find them" — but the
+	// agent has never read that file. It reads ~/.lyntway/agent/agent.json,
+	// which step 3 below writes. What the save did do was replace the
+	// account key `lyntway login` had put there with a device key, and the
+	// service scopes a device key to the five routes an agent reports on
+	// and answers 403 device_key_scope to everything else. So `lyntway
+	// device --key` signed the CLI out of plan, keys, setup and the rest
+	// while printing nothing about it (acceptance follow-up, Dec 2026).
+	//
+	// With no enrolment key the install is running on the CLI's own
+	// sign-in, and that path is left exactly as it was.
+	if enrollKey == "" {
+		c := config{Origin: origin, Key: apiKey, KeyID: keyID}
+		if prev, err := loadConfig(); err == nil && prev.SigningKey != "" {
+			c.SigningKey = prev.SigningKey
+			if c.KeyID == "" {
+				c.KeyID = prev.KeyID
+			}
 		}
-	}
-	if _, err := saveConfig(c); err != nil {
-		return fmt.Errorf("saving credentials: %w", err)
+		if _, err := saveConfig(c); err != nil {
+			return fmt.Errorf("saving credentials: %w", err)
+		}
+	} else if prev, err := loadConfig(); err != nil || prev.Key == "" {
+		fmt.Fprintln(stdout, "  This key is for the agent only. For the other commands, run `lyntway login`.")
+		fmt.Fprintln(stdout)
 	}
 
 	// Step 3: download the agent binary.
@@ -508,7 +527,7 @@ func deviceUninstall(args []string) error {
 	if !localOnly {
 		fmt.Fprintln(stdout)
 		fmt.Fprintln(stdout, "  An uninstall token is required. Ask your administrator to")
-		fmt.Fprintln(stdout, "  generate one from the dashboard: On-Device → device menu → Uninstall.")
+		fmt.Fprintln(stdout, "  generate one in the console: Machines → Enforcing → the machine's menu → Uninstall.")
 		fmt.Fprintln(stdout)
 		token := askRaw("  Enter uninstall token: ")
 		if token == "" {
@@ -791,7 +810,13 @@ var listeningAt = func(addr string) bool {
 	return true
 }
 
-func clearStrandedProxy() {
+func clearStrandedProxy() { clearStrandedProxyTo(stdout) }
+
+// clearStrandedProxyTo is clearStrandedProxy writing somewhere chosen by the
+// caller. The doctor reports on stdout because its report is the output; the
+// check made on every run may not, because that run's stdout can be JSON or
+// SARIF that something else is about to parse.
+func clearStrandedProxyTo(stdout io.Writer) {
 	addr := agentProxyAddr()
 	system := proxyPointsAt(addr)
 	exported := shellProfileProxies()

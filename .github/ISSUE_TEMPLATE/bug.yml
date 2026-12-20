@@ -1,0 +1,18 @@
+name: Something does not work
+description: A tool fails, crashes, or does something other than its docs say.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: {label: Version, description: "Output of `lyntway --version` (or the binary you ran)"}
+    validations: {required: true}
+  - type: input
+    id: platform
+    attributes: {label: Platform, placeholder: "macOS 26 arm64 / Ubuntu 24.04 x86_64 / Windows 11"}
+  - type: textarea
+    id: what
+    attributes: {label: What you ran and what happened, render: shell}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: What you expected}

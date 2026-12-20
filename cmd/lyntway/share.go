@@ -140,7 +140,26 @@ func shareSummary(out io.Writer, r *receipt.Receipt, haveKey bool, keyErr error)
 	if r.Action.Method != "" {
 		fmt.Fprintf(out, "  action    %s → %s\n", r.Action.Method, orDefaultName(r.Action.Destination, "(none recorded)"))
 	}
-	fmt.Fprintf(out, "  decision  %s, governance %s\n", r.Governance.Decision, r.Governance.Mode)
+	if r.EffectiveProvenance() == receipt.ProvenanceAttested {
+		// A receipt for traffic its issuer was only told about reads
+		// "allow, full" for a request a laptop tokenised or refused: that
+		// is the issuer's decision about the report. Somebody about to
+		// paste the link should read what the reader will — both accounts,
+		// each under its own name. Same words as lyntway-verify.
+		fmt.Fprintf(out, "  decision  %s, governance %s  (the issuer's own, about a record of the traffic, not the traffic itself)\n",
+			r.Governance.Decision, r.Governance.Mode)
+		who := orDefaultName(r.Evidence.Vantage, "the reporting system")
+		if rep := r.Evidence.Reported; rep != nil {
+			fmt.Fprintf(out, "  reported  %s  [%s's own report; the issuer did not see this traffic]\n", rep.Decision, who)
+			for _, f := range sortedFindings(rep.Findings) {
+				fmt.Fprintf(out, "  reported  %s (%s) ×%d → %s\n", detect.Label(detect.Class(f.Class)), f.Class, f.Count, f.Decision)
+			}
+		} else {
+			fmt.Fprintf(out, "  reported  no decision — %s did not say what it did, and the issuer did not see this traffic\n", who)
+		}
+	} else {
+		fmt.Fprintf(out, "  decision  %s, governance %s\n", r.Governance.Decision, r.Governance.Mode)
+	}
 	if len(r.Governance.Findings) > 0 {
 		for _, f := range sortedFindings(r.Governance.Findings) {
 			fmt.Fprintf(out, "  found     %s (%s) ×%d\n", detect.Label(detect.Class(f.Class)), f.Class, f.Count)

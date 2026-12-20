@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -160,7 +161,21 @@ type Result struct {
 	Vantage string
 
 	// Decision is the enforcement action the receipt attests.
+	//
+	// On an attested receipt this is the issuer's decision about the report
+	// it was sent, never about the traffic: the issuer saw none of it. What
+	// was done to the traffic is in Reported, as somebody else's account.
 	Decision Decision
+
+	// Reported is what the reporting system says it decided and found, on
+	// a receipt the issuer only attested. Nil on every other receipt, and
+	// nil on an attested one whose reporter said nothing.
+	//
+	// Kept apart from Decision rather than folded into it. The December
+	// 2026 acceptance walk read a laptop proxy's receipt as "allow, full"
+	// in every verifier, when the laptop had tokenised a card number: the
+	// signed fields were right and every reading of them dropped this one.
+	Reported *ReportedAction
 
 	// KeyID identifies the key that signed the receipt.
 	KeyID string
@@ -382,6 +397,7 @@ func verify(r *Receipt, raw []byte, keys KeyResolver, opts VerifyOptions) (*Resu
 		Digest:       digest,
 		Provenance:   r.EffectiveProvenance(),
 		Vantage:      vantageOf(r),
+		Reported:     reportedOf(r),
 	}
 
 	res.Warnings = collectWarnings(r)
@@ -441,6 +457,10 @@ func collectWarnings(r *Receipt) []string {
 		}
 	}
 
+	if note := ReportedWarning(r); note != "" {
+		w = append(w, note)
+	}
+
 	if len(r.Anchors) == 0 {
 		w = append(w, "no external timestamp anchor: issuance time rests on the issuer's clock alone")
 	}
@@ -450,6 +470,77 @@ func collectWarnings(r *Receipt) []string {
 	}
 
 	return w
+}
+
+// reportedOf returns the reporting system's own account, when the receipt
+// is one the issuer only attested. Anything else has no second account to
+// give, and a block left on such a receipt is refused by validation.
+func reportedOf(r *Receipt) *ReportedAction {
+	if r.EffectiveProvenance() != ProvenanceAttested || r.Evidence == nil {
+		return nil
+	}
+	return r.Evidence.Reported
+}
+
+// ReportedSummary renders a reported action on one line, by identifier:
+// the decision in quotes, then each finding as class ×count → decision.
+//
+// Identifiers and not labels, because this string is shared word for word
+// with the Python and TypeScript SDKs, which carry no label table. The
+// interop fixture pins it in all three.
+func ReportedSummary(a *ReportedAction) string {
+	if a == nil {
+		return ""
+	}
+	out := `"` + string(a.Decision) + `"`
+	if len(a.Findings) == 0 {
+		return out
+	}
+	parts := make([]string, 0, len(a.Findings))
+	for _, f := range a.Findings {
+		parts = append(parts, f.Class+" ×"+strconv.Itoa(f.Count)+" → "+string(f.Decision))
+	}
+	return out + " (" + strings.Join(parts, ", ") + ")"
+}
+
+// ReportedWarning says whose decision an attested receipt's decision is,
+// and what the reporting system says it did instead.
+//
+// An attested receipt reads "allow" under full governance, because the
+// issuer examined a report and had nothing to refuse in it. Every verifier
+// printed that and stopped, so a laptop that tokenised a card number, or
+// refused a request outright, was read as traffic that was let through
+// untouched. The signed fields were never wrong; the reading was.
+//
+// A reporter that said nothing is stated as that. Silence would otherwise
+// leave "allow" standing alone again, which is the stronger reading.
+//
+// A document attestation carries the endpoint's default — log_only, no
+// findings — because nobody decides anything about a file by hashing it.
+// Printing that as a tool's decision would invent one, so the bare default
+// on a document says nothing here; anything else it carries is shown.
+//
+// Empty for every receipt that is not attested. Shared word for word with
+// the SDKs and the verify page.
+func ReportedWarning(r *Receipt) string {
+	if r.EffectiveProvenance() != ProvenanceAttested {
+		return ""
+	}
+	reported := reportedOf(r)
+	if r.EffectiveSubject() == SubjectDocument &&
+		(reported == nil || (reported.Decision == DecisionLogOnly && len(reported.Findings) == 0)) {
+		return ""
+	}
+	who := vantageOf(r)
+	if who == "" {
+		who = "the reporting system"
+	}
+	const head = "the decision is the issuer's own, about the report it was sent and not about what the report describes: "
+	if reported == nil {
+		return head + who + " reported no decision, so nothing here says what was done"
+	}
+	return head + who + " reported that it decided " + ReportedSummary(reported) +
+		", which the issuer recorded and did not observe"
 }
 
 // vantageOf reports where the issuer stood, when it stated one.

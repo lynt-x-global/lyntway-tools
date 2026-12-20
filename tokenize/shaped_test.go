@@ -211,3 +211,55 @@ func TestPhoneAndSSNSubstitutesCannotBeSomebodyElses(t *testing.T) {
 		}
 	}
 }
+
+// Every word a name can be substituted with carries a pair of letters no
+// name is spelled with.
+//
+// The vocabulary was ordinary syllables, and 256 combinations of ordinary
+// syllables included Marvin, Kelvin, Marlin and Taron. A name is put back
+// a word at a time, so a reply that mentioned a real Marvin of the model's
+// own was rewritten to the caller's customer. Walked in full because it is
+// small enough to walk, and because a list like this gets tidied.
+func TestNoNameSubstituteCanBeSomebodysName(t *testing.T) {
+	carries := func(word string) bool {
+		lower := strings.ToLower(word)
+		for _, pair := range unnameable {
+			if strings.Contains(lower, pair) {
+				return true
+			}
+		}
+		return false
+	}
+	seen := map[string]bool{}
+	check := func(kind string, openings, endings []string) {
+		for _, a := range openings {
+			for _, b := range endings {
+				word := a + b
+				if !carries(word) {
+					t.Errorf("%s %q carries none of %v, so nothing says it is not a real name", kind, word, unnameable)
+				}
+				if seen[word] {
+					t.Errorf("%s %q is issued twice: two different names would share a substitute word", kind, word)
+				}
+				seen[word] = true
+			}
+		}
+	}
+	check("first name", nameOnsets, nameCodas)
+	check("surname", surnameMid, surnameEnd)
+	if len(seen) != 512 {
+		t.Errorf("%d words, want 512: the space a name is drawn from shrank", len(seen))
+	}
+
+	// And through the door a caller uses, for the names that used to come
+	// out as somebody: whatever is issued, each word of it carries a pair.
+	s := testScope(t)
+	for i := 0; i < 2000; i++ {
+		tok := mustTok(t, s, detect.ClassPersonName, fmt.Sprintf("Person%d Middle%d Family%d", i, i, i))
+		for _, word := range strings.Fields(tok) {
+			if !carries(word) {
+				t.Fatalf("issued %q, and %q could be a real name", tok, word)
+			}
+		}
+	}
+}

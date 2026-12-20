@@ -444,6 +444,13 @@ type output struct {
 	Unrecognised []string `json:"unrecognised_fields,omitempty"`
 	Mode         string   `json:"mode,omitempty"`
 	Decision     string   `json:"decision,omitempty"`
+	// Reported is what the reporting system says it decided and found, on
+	// an attested receipt. A field of its own, and never folded into
+	// Decision: Decision is what the issuer did about the report it was
+	// sent, and automation reading only that took a laptop's tokenised
+	// card number for traffic that was let through. Absent on an attested
+	// receipt means the reporter said nothing, which the warnings state.
+	Reported *receipt.ReportedAction `json:"reported,omitempty"`
 	// Approval is who resolved a held action and which way. Without it a
 	// require_approval decision with a digest of released content reads
 	// as a hold that was quietly waved through.
@@ -465,8 +472,9 @@ type output struct {
 	// a consumer reading "verified" without this has confirmed a signature
 	// over a number, not a document.
 	Attested *attestedFile `json:"attested_file,omitempty"`
-	// Truncated means the digests cover the prefix of a stream that policy
-	// cut; the remainder never reached the caller.
+	// Truncated means the digests cover the prefix of a stream that was
+	// cut, by policy or because it could not be read to its end; the
+	// warning says which. The remainder never reached the caller.
 	Truncated   bool     `json:"truncated,omitempty"`
 	ChainID     string   `json:"chain_id,omitempty"`
 	ChainLength int      `json:"chain_length,omitempty"`
@@ -738,8 +746,17 @@ func verifyOne(data []byte, keys receipt.KeyResolver, opts receipt.VerifyOptions
 	// A signature proves the document is intact. It says nothing about
 	// whether this build understood every claim in it, and the field it
 	// could not read might be the one that matters.
+	//
+	// Only once the signature has verified. Handed something that is not a
+	// receipt at all, every field is "unknown", and this note followed
+	// "no signature present" with "nothing is wrong with the receipt" — the
+	// public-repo audit of 20 December 2026 caught it.
+	signatureVerified := false
 	if unknown, uerr := receipt.UnknownFields(data); uerr == nil && len(unknown) > 0 {
 		defer func() {
+			if !signatureVerified {
+				return
+			}
 			fmt.Printf("\n  ! this receipt carries fields this verifier does not understand: %s\n"+
 				"    the signature covers them, so nothing is wrong with the receipt — but a newer\n"+
 				"    build of this tool would tell you what they say.\n",
@@ -772,10 +789,12 @@ func verifyOne(data []byte, keys receipt.KeyResolver, opts receipt.VerifyOptions
 		// cryptographically but was refused by policy, typically
 		// -require-full. Say so precisely rather than implying forgery.
 		if res != nil {
+			signatureVerified = true
 			return reportWith(jsonOut, res, &r, err, incl, af)
 		}
 		return fail(jsonOut, err, 1)
 	}
+	signatureVerified = true
 	return reportWith(jsonOut, res, &r, nil, incl, af)
 }
 
@@ -850,6 +869,7 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 		Unrecognised: res.Unrecognised,
 		Mode:         string(res.Mode),
 		Decision:     string(res.Decision),
+		Reported:     res.Reported,
 		Approval:     r.Governance.Approval,
 		KeyID:        res.KeyID,
 		Provenance:   string(res.Provenance),
@@ -883,7 +903,7 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 		// reader neither takes the prefix for the whole response nor
 		// takes the pairing for tampering.
 		out.Truncated = true
-		out.Warnings = append(append([]string(nil), out.Warnings...), truncatedWarning)
+		out.Warnings = append(append([]string(nil), out.Warnings...), truncationWarning(r))
 	}
 
 	// Anchors are checked before the headline is chosen. A token that
@@ -941,7 +961,17 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 	for _, hop := range r.Actor.Delegation {
 		fmt.Printf("  on behalf of   %s (%s)\n", hop.ID, hop.Source)
 	}
-	fmt.Printf("  decision       %s\n", res.Decision)
+	if res.Provenance == receipt.ProvenanceAttested {
+		// Said on the line itself, not left to the warnings below. The
+		// issuer examined a report and found nothing in it to refuse, so
+		// this reads "allow" for a request the laptop tokenised or refused
+		// outright — and the acceptance walk in December 2026 found every
+		// reader taking it for what happened to the traffic.
+		fmt.Printf("  decision       %s  (%s)\n", res.Decision, issuerDecisionCaveat(r))
+		printReported(r, res)
+	} else {
+		fmt.Printf("  decision       %s\n", res.Decision)
+	}
 	if a := r.Governance.Approval; a != nil {
 		// Directly under the decision, because it changes what the
 		// decision means: require_approval with content released is a
@@ -965,8 +995,18 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 			// to talk the assistant out of its instructions. The
 			// identifier stays so the line can still be matched against
 			// the receipt it came from.
-			parts = append(parts, fmt.Sprintf("%s (%s) ×%d → %s",
-				detect.Label(detect.Class(f.Class)), f.Class, f.Count, f.Decision))
+			part := fmt.Sprintf("%s (%s) ×%d → %s",
+				detect.Label(detect.Class(f.Class)), f.Class, f.Count, f.Decision)
+			// A finding a model made is said to be one. The receipt
+			// keeps the two apart — a rule's match can be re-run and a
+			// model's opinion cannot — and this line printed them
+			// identically, so the person reading the verifier's output,
+			// who is the person the distinction was written down for,
+			// took a name a model guessed at for a pattern that matched.
+			if f.Detector != "" {
+				part += fmt.Sprintf(" [a model's finding, not a rule's: %s]", f.Detector)
+			}
+			parts = append(parts, part)
 		}
 		fmt.Printf("  findings       %s\n", strings.Join(parts, ", "))
 	}
@@ -1054,8 +1094,90 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 	return 0
 }
 
+// issuerDecisionCaveat says what an attested receipt's own decision is a
+// decision about, in the words the digest line already uses for the same
+// distinction.
+func issuerDecisionCaveat(r *receipt.Receipt) string {
+	if r.EffectiveSubject() == receipt.SubjectDocument {
+		// No traffic is involved in registering a file's digest, and the
+		// traffic wording would describe something that never existed.
+		return "the issuer's own, about the registration it was sent, not the file's contents"
+	}
+	return "the issuer's own, about a record of the traffic, not the traffic itself"
+}
+
+// printReported prints what the reporting system says it did, under the
+// issuer's own decision and under a label that is not "decision" or
+// "findings".
+//
+// Those two words are the issuer's on every other receipt. A reported
+// tokenise printed under either would read as something this service did
+// to traffic it never saw, which is the opposite error to the one this
+// line exists to correct.
+func printReported(r *receipt.Receipt, res *receipt.Result) {
+	who := res.Vantage
+	if who == "" {
+		who = "the reporting system"
+	}
+	unseen := "the issuer did not see this traffic"
+	if r.EffectiveSubject() == receipt.SubjectDocument {
+		unseen = "the issuer did not examine the file"
+	}
+	rep := res.Reported
+	switch {
+	case rep == nil && r.EffectiveSubject() == receipt.SubjectDocument:
+		// A registered digest has no enforcement to report.
+		return
+	case rep == nil:
+		// Stated, not skipped. With nothing printed here the line above
+		// stands alone and "allow" is read as the whole account.
+		fmt.Printf("  reported       no decision — %s did not say what it did, and %s\n", who, unseen)
+		return
+	case r.EffectiveSubject() == receipt.SubjectDocument && rep.Decision == receipt.DecisionLogOnly && len(rep.Findings) == 0:
+		// The endpoint's default for a caller that sent no decision.
+		// Nobody decides anything about a file by hashing it, and printing
+		// the default would attribute a decision to a tool that made none.
+		return
+	}
+	line := string(rep.Decision)
+	if len(rep.Findings) > 0 {
+		var parts []string
+		for _, f := range rep.Findings {
+			part := fmt.Sprintf("%s (%s) ×%d → %s",
+				detect.Label(detect.Class(f.Class)), f.Class, f.Count, f.Decision)
+			if f.Detector != "" {
+				part += fmt.Sprintf(" [a model's finding, not a rule's: %s]", f.Detector)
+			}
+			parts = append(parts, part)
+		}
+		line += " — " + strings.Join(parts, ", ")
+	}
+	fmt.Printf("  reported       %s\n                 [%s's own report; %s]\n", line, who, unseen)
+}
+
 // truncatedWarning is shared word for word with the SDKs and the verify page.
 const truncatedWarning = "stream cut by policy — digests cover the delivered prefix only"
+
+// endedEarlyWarning is what a truncated receipt says when no policy cut
+// it, shared word for word with the SDKs and the verify page.
+//
+// Truncated means the digests cover a prefix of what the provider sent.
+// There are two ways to get one. A policy refused something part-way and
+// the rest was withheld: the receipt's decision is block. Or the stream
+// could not be read to its end — a dropped connection, a line too long, a
+// possible credential that never resolved — and no rule refused anything:
+// the decision is not block. Every verifier said "cut by policy" for
+// both, so a provider whose connection failed was reported, to whoever
+// read the receipt, as a customer's policy having stopped it.
+const endedEarlyWarning = "stream ended early, not by policy — digests cover the delivered prefix only"
+
+// truncationWarning says which it was, from the receipt.
+func truncationWarning(r *receipt.Receipt) string {
+	if r.Governance.Decision == receipt.DecisionBlock {
+		return truncatedWarning
+	}
+	return endedEarlyWarning
+}
 
 // subjectWarning states what a digest covers when it is not the data.
 //

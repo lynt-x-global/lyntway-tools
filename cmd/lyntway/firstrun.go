@@ -48,6 +48,14 @@ type firstRunReport struct {
 	ScannedFiles int
 	KeyScanError error
 
+	// KeysNotLookedFor is set when no directory was scanned at all, which
+	// is what `lyntway status` does before sign-in. The section was still
+	// printed, as "None in the 0 files read", in a project whose .env held
+	// a live key: a sentence that is true word for word and tells the
+	// reader the opposite of what a scan would. The zero value is "looked",
+	// so a report built anywhere else keeps saying what it found.
+	KeysNotLookedFor bool
+
 	// Agents is what was reaching an AI service when this looked, which is
 	// the only part of this report that can name something the person did
 	// not already know was on their machine.
@@ -95,6 +103,8 @@ func takeFirstRunReport(dir string) firstRunReport {
 			hits[i].File = relativePath(dir, hits[i].File)
 		}
 		r.Keys, r.ScannedFiles, r.KeyScanError = hits, scanned, err
+	} else {
+		r.KeysNotLookedFor = true
 	}
 	return r
 }
@@ -265,6 +275,11 @@ func printFirstRunMCP(r firstRunReport) {
 }
 
 func printFirstRunKeys(r firstRunReport) {
+	if r.KeysNotLookedFor {
+		fmt.Fprint(stdout, "\nProvider keys in this directory\n"+
+			"  Not looked for by this command. `lyntway scan` reads this directory.\n")
+		return
+	}
 	if r.KeyScanError != nil {
 		fmt.Fprintf(stdout, "\nProvider keys in this directory\n"+
 			"  Not fully read: %v\n"+

@@ -138,13 +138,37 @@ func linkLogin(origin, label string, open func(string), sleep func(time.Duration
 		case http.StatusGone:
 			// Final, whatever the reason: expired, already used, denied
 			// in the browser, or a code the server never issued. The
-			// server's own sentence says which.
-			return linkResult{}, fmt.Errorf("%s. Run `lyntway login` again", apiMessage(resp.StatusCode, raw))
+			// server's own sentence says which; this says what to run.
+			return linkResult{}, fmt.Errorf("%s Run `%s` again for a new code",
+				linkGoneSentence(apiMessage(resp.StatusCode, raw)), linkAgain)
 		default:
 			return linkResult{}, fmt.Errorf("waiting on the link: %s", apiMessage(resp.StatusCode, raw))
 		}
 	}
-	return linkResult{}, fmt.Errorf("the link was not approved in time; run `lyntway login` again")
+	return linkResult{}, fmt.Errorf("the link was not approved in time. Run `%s` again for a new code", linkAgain)
+}
+
+// linkAgain is the command a person reruns for a new code: the one they
+// ran. `lyntway connect` sets it while it signs in, so the advice printed
+// under connect names connect.
+var linkAgain = "lyntway login"
+
+// linkGoneSentence is the server's reason as one sentence, with any
+// command a server before December 2026 appended to it taken off: this
+// tool names the command itself, and both together printed the advice
+// twice, naming a command the person had not run.
+func linkGoneSentence(msg string) string {
+	msg = strings.TrimSpace(msg)
+	if i := strings.Index(msg, " Run `lyntway"); i >= 0 {
+		msg = msg[:i]
+	}
+	if i := strings.Index(msg, "; run `lyntway"); i >= 0 {
+		msg = msg[:i] + "."
+	}
+	if !strings.HasSuffix(msg, ".") {
+		msg += "."
+	}
+	return msg
 }
 
 // hostLabel is how this machine is named in the console.

@@ -552,3 +552,108 @@ func TestAReceiptSaysWhereToFindWhoIssuedIt(t *testing.T) {
 		t.Errorf("issuer name %q does not name us", issuerName)
 	}
 }
+
+// Inspection records and does not transform, and each finding has to say
+// so, not only the receipt. The receipt-level decision was rewritten to
+// log_only and the findings beneath it kept what the policy would have
+// done, so a reply that put a caller's address back carried tokenize
+// beside pii.email.
+func TestAnInspectedFindingDoesNotClaimASubstitution(t *testing.T) {
+	e, _ := storedEngine(t, nil)
+	r := req("rcpt_inspected", "write to priya@acme.co.uk about 4111 1111 1111 1111", testScope(t))
+
+	transformed, err := e.Govern(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range transformed.Receipt.Governance.Findings {
+		if f.Decision != receipt.DecisionTokenize {
+			t.Fatalf("%s is %q when the content is transformed; this test assumes the policy tokenises it", f.Class, f.Decision)
+		}
+	}
+
+	r.ReceiptID, r.Inspect = "rcpt_inspected_2", true
+	res, err := e.Govern(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res.Content) != string(r.Content) {
+		t.Fatalf("inspection altered the content: %q", res.Content)
+	}
+	if len(res.Receipt.Governance.Findings) != 2 {
+		t.Fatalf("findings = %+v, want the address and the card", res.Receipt.Governance.Findings)
+	}
+	for _, f := range res.Receipt.Governance.Findings {
+		if f.Decision != receipt.DecisionLogOnly {
+			t.Errorf("%s says %q over content that was returned as it arrived", f.Class, f.Decision)
+		}
+	}
+	if err := res.Receipt.Validate(); err != nil {
+		t.Errorf("the schema rejects it: %v", err)
+	}
+}
+
+// Text beside the content, at the engine: read by the rules, decided by
+// the policy, and done to only as far as it permits.
+func TestAnAsideIsGovernedAsFarAsItPermits(t *testing.T) {
+	const email, credential = "priya@acme.co.uk", "AK" + "IA5J7QWMNBZX2LKPRD"
+	e, _ := storedEngine(t, nil)
+	govern := func(id string, inspect bool, asides ...Aside) *Result {
+		t.Helper()
+		r := req(id, "nothing in the body", testScope(t))
+		r.Inspect, r.Asides = inspect, asides
+		res, err := e.Govern(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := res.Receipt.Validate(); err != nil {
+			t.Fatalf("the schema rejects the receipt: %v", err)
+		}
+		return res
+	}
+	decisionOf := func(res *Result, class string) receipt.Decision {
+		for _, f := range res.Findings {
+			if f.Class == class {
+				return f.Decision
+			}
+		}
+		return ""
+	}
+
+	// Permitted: substituted, handed back, and said to be.
+	res := govern("rcpt_aside_1", false, Aside{Text: []byte("to " + email), Transform: true})
+	if strings.Contains(string(res.Asides[0]), email) || decisionOf(res, "pii.email") != receipt.DecisionTokenize || res.Decision != receipt.DecisionTokenize {
+		t.Errorf("aside %q, decision %q, findings %+v", res.Asides[0], res.Decision, res.Findings)
+	}
+	if string(res.Content) != "nothing in the body" {
+		t.Errorf("the body was altered: %q", res.Content)
+	}
+
+	// Not permitted: recorded, left, and the shortfall named.
+	shortfall := receipt.Component{Name: "aside-test", Health: receipt.HealthDegraded, Detail: "left as it was"}
+	res = govern("rcpt_aside_2", false, Aside{Text: []byte("to " + email), Shortfall: shortfall})
+	if string(res.Asides[0]) != "to "+email || decisionOf(res, "pii.email") != receipt.DecisionLogOnly {
+		t.Errorf("aside %q, findings %+v", res.Asides[0], res.Findings)
+	}
+	if res.Receipt.Governance.Mode != receipt.ModeDegraded {
+		t.Errorf("mode = %q; the policy asked for a substitution that was not made", res.Receipt.Governance.Mode)
+	}
+
+	// Witness mode substitutes nothing, an aside included, and that is
+	// the rule there and no shortfall.
+	res = govern("rcpt_aside_3", true, Aside{Text: []byte("to " + email), Transform: true, Shortfall: shortfall})
+	if string(res.Asides[0]) != "to "+email || decisionOf(res, "pii.email") != receipt.DecisionLogOnly || res.Receipt.Governance.Mode != receipt.ModeFull {
+		t.Errorf("aside %q, findings %+v, mode %q", res.Asides[0], res.Findings, res.Receipt.Governance.Mode)
+	}
+
+	// A refused class: passed and recorded where the aside does not
+	// enforce, and the whole action refused where it does.
+	res = govern("rcpt_aside_4", false, Aside{Text: []byte("key " + credential)})
+	if res.Content == nil || decisionOf(res, "secret.aws_access_key") != receipt.DecisionLogOnly {
+		t.Errorf("released %v, findings %+v", res.Content != nil, res.Findings)
+	}
+	res = govern("rcpt_aside_5", false, Aside{Text: []byte("key " + credential), Enforce: true})
+	if res.Content != nil || res.Asides != nil || res.Decision != receipt.DecisionBlock {
+		t.Errorf("released %v, asides %v, decision %q", res.Content != nil, res.Asides, res.Decision)
+	}
+}

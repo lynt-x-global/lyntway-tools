@@ -69,6 +69,7 @@ func streamAllWith(t *testing.T, g *StreamGovernor, content string, chunk int) (
 // Rather than test one split, this tries every one. If any boundary lets a
 // value through, this fails.
 func TestNoValueEscapesAtAChunkBoundary(t *testing.T) {
+	t.Parallel()
 	const content = "Customer priya@acme.com paid with card 4111 1111 1111 1111 " +
 		"and rang from +442071838750 about invoice 8842."
 
@@ -90,6 +91,7 @@ func TestNoValueEscapesAtAChunkBoundary(t *testing.T) {
 // happens to produce, the reader must receive the same governed text they
 // would have received in one piece.
 func TestStreamedOutputMatchesGoverningItAllAtOnce(t *testing.T) {
+	t.Parallel()
 	const content = "Reach dev.ananth@northbay.co.uk on +447700900412, card 5500 0055 5555 5559."
 
 	engine, scope := streamEngine(t)
@@ -126,6 +128,7 @@ func TestStreamedOutputMatchesGoverningItAllAtOnce(t *testing.T) {
 // A credential appearing mid-stream cannot be unsent, but it can be
 // stopped. What must never happen is that it is released.
 func TestACredentialMidStreamStopsTheStream(t *testing.T) {
+	t.Parallel()
 	content := "Here is the deploy note. Everything normal so far. " +
 		strings.Repeat("filler text that is perfectly ordinary. ", 30) +
 		"Use AK" + "IA5J7QWMNBZX2LKPRD to authenticate."
@@ -177,6 +180,7 @@ func TestEmissionFreezesAtACredentialMarkerBeforeTheRuleMatches(t *testing.T) {
 // otherwise hold the stream open, which is a denial of service performed by
 // the content itself.
 func TestAStreamHeldTooLongIsAbandonedRatherThanReleased(t *testing.T) {
+	t.Parallel()
 	engine, scope := streamEngine(t)
 	g := engine.NewStreamGovernor(scope)
 
@@ -185,15 +189,72 @@ func TestAStreamHeldTooLongIsAbandonedRatherThanReleased(t *testing.T) {
 	if _, err := g.Write([]byte("-----BEGIN PRIVATE KEY-----\n")); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	// The same 640 KB the test always sent, in pieces of 64 KB rather than
+	// 16. What is held is read again whole on every write, so the cost
+	// grows with the square of the number of writes before the bound is
+	// crossed; under the race detector seventeen of them took half a
+	// minute. Four still hold across writes and cross the bound mid-stream,
+	// which is what this is about.
 	var err error
-	for i := 0; i < 40 && err == nil; i++ {
-		_, err = g.Write(bytes.Repeat([]byte("A"), 16<<10))
+	for i := 0; i < 10 && err == nil; i++ {
+		_, err = g.Write(bytes.Repeat([]byte("A"), 64<<10))
 	}
-	if !errors.Is(err, ErrStreamUnsafe) {
+	if !errors.Is(err, ErrStreamUnresolved) {
 		t.Fatalf("an unresolving stream was not abandoned: err = %v", err)
+	}
+	// Abandoned, and not for anything a policy refused: no rule matched.
+	// The two were one error, and every relay told its caller the rest
+	// had been withheld by policy.
+	if errors.Is(err, ErrStreamUnsafe) {
+		t.Errorf("a stream nothing was found in is reported as refused by policy: %v", err)
 	}
 	if !g.Truncated() {
 		t.Error("the stream was abandoned but does not report truncation")
+	}
+	if len(g.Findings()) != 0 {
+		t.Errorf("findings = %+v for a marker that never became a match", g.Findings())
+	}
+}
+
+// The bound is on what is held back, not on what arrives at once. One
+// piece larger than the bound, with nothing in it to hold, was cut — a
+// long tool result, a reply from a server that does not stream in
+// fragments — though all of it would have been released a line later.
+func TestOnePieceLargerThanTheBoundIsNotACutWhenNothingIsHeld(t *testing.T) {
+	t.Parallel()
+	engine, scope := streamEngine(t)
+	g := engine.NewStreamGovernor(scope)
+	big := bytes.Repeat([]byte("ordinary words here. "), (MaxStreamBuffer/21)+500)
+
+	released, err := g.Write(big)
+	if err != nil {
+		t.Fatalf("a large piece with nothing held in it was cut: %v", err)
+	}
+	tail, err := g.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(released) + len(tail); got != len(big) {
+		t.Errorf("%d bytes came out of %d", got, len(big))
+	}
+	if g.Truncated() {
+		t.Error("the stream reports truncation")
+	}
+
+	// And held is held: the same piece after a marker that never resolves
+	// is still abandoned, so the bound has not simply been removed.
+	g = engine.NewStreamGovernor(scope)
+	// The opening line of a key block, assembled so that a secret scanner
+	// reading this file does not take it, with the one further up, for
+	// the two ends of a key.
+	opening := "-----" + "BEGIN " + "PRIVATE" + " KEY-----\n"
+	// What follows it is a key's body and not the ordinary words above:
+	// those end the hold now, as they should, since the rule for a key
+	// block asks for a key between its delimiters. Short lines, which
+	// only the whole block matches, and it never closes.
+	body := bytes.Repeat([]byte("MIIEvQIBADANBgkqhkiG9w0BAQEF\n"), (MaxStreamBuffer/29)+500)
+	if _, err := g.Write(append([]byte(opening), body...)); !errors.Is(err, ErrStreamUnresolved) {
+		t.Errorf("err = %v for more than the bound held behind a marker", err)
 	}
 }
 
@@ -512,6 +573,7 @@ func TestNilStreamOptionsKeepTheEngineDefaults(t *testing.T) {
 // what the caller received. Anything else is a receipt claiming more than
 // happened.
 func TestAStreamedFindingNeverClaimsASubstitutionThatDidNotHappen(t *testing.T) {
+	t.Parallel()
 	// Each value is one the deterministic ruleset finds, chosen so the set
 	// spans more than one confidence. The IP is in the RFC 2544 range, the
 	// card is Luhn-valid, the email and phone are ordinary.

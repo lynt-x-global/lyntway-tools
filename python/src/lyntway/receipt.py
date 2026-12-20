@@ -62,7 +62,24 @@ class VerificationResult:
     full_strength: bool = False
 
     mode: str | None = None
+
+    #: The issuer's own decision. On an ``attested`` receipt that is its
+    #: decision about the report it was sent — never about the traffic,
+    #: which it did not see. What was done to the traffic is in
+    #: :attr:`reported`.
     decision: str | None = None
+
+    #: What the reporting system says it decided and found, on a receipt
+    #: the issuer only attested: ``{"decision": ..., "findings": [{"class",
+    #: "count", "decision"}]}``, exactly as signed under
+    #: ``evidence.reported``. ``None`` on every other receipt, and on an
+    #: attested one whose reporter said nothing.
+    #:
+    #: Its own field, never folded into :attr:`decision`. A laptop proxy
+    #: that tokenised a card number produces a receipt whose decision is
+    #: ``allow``, and code reading only that took the card for one that was
+    #: let through.
+    reported: dict[str, Any] | None = None
     key_id: str | None = None
     provenance: str | None = None
     vantage: str | None = None
@@ -272,6 +289,7 @@ def verify(
         algorithm=algorithm,
         provenance=effective_provenance(receipt),
         vantage=(receipt.get("evidence") or {}).get("vantage"),
+        reported=reported_action(receipt),
         subject=effective_subject(receipt),
         truncated=(receipt.get("content") or {}).get("truncated") is True,
         issued_at=issued_at,
@@ -489,6 +507,14 @@ KNOWN_SUBJECTS = ("payload", "telemetry", "metadata")
 #: Shared word for word with the CLI, the TypeScript SDK and the verify page.
 TRUNCATED_WARNING = "stream cut by policy — digests cover the delivered prefix only"
 
+#: What a truncated receipt says when no policy cut it: the stream could not
+#: be read to its end (a dropped connection, a line too long) and the
+#: receipt's decision is not "block". Shared word for word with the CLI, the
+#: JS SDK and the verify page. Every verifier used to say "cut by policy"
+#: for both, which reported a provider's failed connection as the customer's
+#: policy having stopped it.
+ENDED_EARLY_WARNING = "stream ended early, not by policy — digests cover the delivered prefix only"
+
 
 def effective_subject(receipt: Mapping[str, Any]) -> str:
     """What a receipt's digests actually cover.
@@ -523,6 +549,70 @@ def subject_warning(subject: str) -> str | None:
     return head + (
         f"subject {subject!r} is not one this verifier knows, so nothing here "
         "attests to what the traffic contained"
+    )
+
+
+def reported_action(receipt: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What the reporting system says it did, on an attested receipt.
+
+    ``None`` for any receipt that is not attested: a first-hand receipt has
+    one account of the traffic, its own, and the issuer refuses to sign a
+    second beside it.
+    """
+    if effective_provenance(receipt) != "attested":
+        return None
+    reported = (receipt.get("evidence") or {}).get("reported")
+    return dict(reported) if isinstance(reported, Mapping) else None
+
+
+def reported_summary(reported: Mapping[str, Any]) -> str:
+    """A reported action on one line, by identifier.
+
+    Shared word for word with the Go verifier and the TypeScript SDK; the
+    interop fixture pins it in all three.
+    """
+    out = f'"{reported.get("decision")}"'
+    findings = reported.get("findings") or []
+    if not findings:
+        return out
+    parts = [
+        f'{f.get("class")} ×{f.get("count")} → {f.get("decision")}' for f in findings
+    ]
+    return out + " (" + ", ".join(parts) + ")"
+
+
+def reported_warning(receipt: Mapping[str, Any]) -> str | None:
+    """Say whose decision an attested receipt's decision is.
+
+    An attested receipt reads ``allow`` under full governance, because the
+    issuer examined a report and had nothing to refuse in it. Every verifier
+    returned that and stopped, so a laptop that tokenised a card number, or
+    refused a request outright, read as traffic that was let through. The
+    signed fields were never wrong; the reading was.
+
+    A reporter that said nothing is stated as that, since silence would
+    leave ``allow`` standing alone again. A document attestation carrying
+    only the endpoint's default (``log_only``, no findings) says nothing
+    here: nobody decides anything about a file by hashing it.
+    """
+    if effective_provenance(receipt) != "attested":
+        return None
+    reported = reported_action(receipt)
+    if effective_subject(receipt) == "document" and (
+        reported is None
+        or (reported.get("decision") == "log_only" and not reported.get("findings"))
+    ):
+        return None
+    who = (receipt.get("evidence") or {}).get("vantage") or "the reporting system"
+    head = (
+        "the decision is the issuer's own, about the report it was sent and not "
+        "about what the report describes: "
+    )
+    if reported is None:
+        return head + f"{who} reported no decision, so nothing here says what was done"
+    return head + (
+        f"{who} reported that it decided {reported_summary(reported)}, "
+        "which the issuer recorded and did not observe"
     )
 
 
@@ -564,11 +654,16 @@ def _collect_warnings(receipt: Mapping[str, Any]) -> list[str]:
                 "so it cannot be relied on as first-hand"
             )
 
+    reported = reported_warning(receipt)
+    if reported:
+        warnings.append(reported)
+
     subject = subject_warning(effective_subject(receipt))
     if subject:
         warnings.append(subject)
     if (receipt.get("content") or {}).get("truncated") is True:
-        warnings.append(TRUNCATED_WARNING)
+        cut_by_policy = (receipt.get("governance") or {}).get("decision") == "block"
+        warnings.append(TRUNCATED_WARNING if cut_by_policy else ENDED_EARLY_WARNING)
 
     if not receipt.get("anchors"):
         warnings.append(

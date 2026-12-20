@@ -161,6 +161,34 @@ func TestStatusWithoutAnAccountReportsTheMachine(t *testing.T) {
 	}
 }
 
+// Before sign-in `lyntway status` reads no directory, and it used to print
+// the keys section anyway: "None in the 0 files read", in a project with a
+// key in its .env. Run from a directory that holds one, so the test fails
+// on the sentence and not on an empty folder where it would be true.
+func TestStatusWithoutAnAccountDoesNotSayThereAreNoKeys(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	project := t.TempDir()
+	// Assembled so that no scanner, ours included, finds a key in this file.
+	key := "sk-" + "proj-" + strings.Repeat("a1B2c3D4", 6)
+	if err := os.WriteFile(filepath.Join(project, ".env"), []byte("OPENAI_API_KEY="+key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+
+	out := captureStdout(t)
+	if err := status(); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if strings.Contains(out.String(), "None in the") {
+		t.Fatalf("status read no files and reported that none held a key:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "Not looked for by this command") {
+		t.Fatalf("status did not say the directory was not read:\n%s", out.String())
+	}
+}
+
 // Damaged settings are a different state from no settings, with a
 // different fix, and the opening picture must not stand in for saying so.
 // Showing it there would tell somebody they have no account when what

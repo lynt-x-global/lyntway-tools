@@ -1,0 +1,54 @@
+{
+  "name": "lyntway",
+  "version": "0.12.0",
+  "lyntwayTools": "0.12.0",
+  "description": "Find out what your AI coding tools have already seen — npx lyntway secure. Reads the transcripts, prompt histories, pasted buffers and MCP configs that Claude Code, Codex, Cursor and six others leave on your disk, and reports the credentials in them. Sends nothing, needs no account, and prints no key. Then makes your editor refuse a prompt carrying one. Ships lyntway-verify, which checks a receipt offline with no account.",
+  "license": "Apache-2.0",
+  "bin": {
+    "lyntway": "bin/lyntway.js",
+    "lyntway-verify": "bin/lyntway-verify.js",
+    "lyntway-mcp": "bin/lyntway-mcp.js",
+    "lyntway-dbgateway": "bin/lyntway-dbgateway.js"
+  },
+  "files": [
+    "bin",
+    "install.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "keywords": [
+    "ai",
+    "governance",
+    "receipts",
+    "dotenv",
+    "openai",
+    "anthropic",
+    "audit",
+    "cli"
+  ],
+  "bugs": {
+    "url": "https://github.com/lynt-x-global/lyntway-tools/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lynt-x-global/lyntway-tools.git",
+    "directory": "npm"
+  },
+  "homepage": "https://lyntway.com",
+  "type": "module"
+}

@@ -1,0 +1,23 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # Pinned to commits, as the private repository's are: a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: {go-version-file: go.mod}
+      - name: No third-party dependencies
+        run: test -z "$(go list -m all | tail -n +2)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: The shipped example verifies, and a tampered copy does not
+        run: |
+          go build -o /tmp/lyntway-verify ./cmd/lyntway-verify
+          /tmp/lyntway-verify -keys examples/keys.json examples/receipt.json
+          sed 's/tokenize/redact/' examples/receipt.json > /tmp/tampered.json
+          if /tmp/lyntway-verify -keys examples/keys.json /tmp/tampered.json; then echo "a tampered receipt verified"; exit 1; fi

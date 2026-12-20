@@ -115,7 +115,19 @@ func planFetch(c config) ([]byte, error) {
 	switch res.StatusCode {
 	case http.StatusOK:
 		return body, nil
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusForbidden:
+		// A 403 is the service saying why, and the reason is the useful
+		// part. A CLI that holds a device key as its sign-in — which every
+		// release before December 2026 did after `lyntway device --key` —
+		// is refused here with a sentence naming the machine the key
+		// belongs to; "did not accept this machine's key" threw that away
+		// and left somebody wondering what was wrong with a key that had
+		// just enrolled their laptop.
+		if msg := apiMessage(res.StatusCode, body); !strings.HasPrefix(msg, "HTTP ") {
+			return nil, fmt.Errorf("the service refused this machine's key: %s", msg)
+		}
+		return nil, fmt.Errorf("the service did not accept this machine's key. Run `lyntway login` again")
+	case http.StatusUnauthorized:
 		return nil, fmt.Errorf("the service did not accept this machine's key. Run `lyntway login` again")
 	case http.StatusNotFound:
 		// An older deployment. Named as that rather than as a failure,

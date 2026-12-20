@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lynt-x-global/lyntway-tools/receipt"
@@ -375,5 +376,80 @@ func TestVerify1RefusesADetachedPayload(t *testing.T) {
 	// The structure carries null, encoded as 0xf6, where the payload was.
 	if !bytes.Contains(detached, []byte{0xf6, 0x58, 0x40}) {
 		t.Error("the detached structure does not carry null before the signature")
+	}
+}
+
+// The algorithm is an integer and every one accepted here is negative. An
+// unsigned integer near the top of its range has the same bits as a small
+// negative one, and a reader that narrowed without looking took
+// 0xFFFFFFFFFFFFFFF8 for -8: a structure whose header names no registered
+// algorithm verified as EdDSA. Built by hand, because Sign1 cannot emit it.
+func TestAnUnsignedAlgorithmIsNotReadAsANegativeOne(t *testing.T) {
+	signer, _ := receipt.GenerateEd25519Signer("k1")
+	keys := receipt.StaticKeyResolver{signer.KeyID(): signer.Public()}
+	payload := []byte("x")
+
+	forge := func(alg Value) []byte {
+		protected := Encode(Map{
+			{Key: Uint(labelAlg), Value: alg},
+			{Key: Uint(labelKeyID), Value: Bytes(signer.KeyID())},
+		})
+		signature, err := signer.Sign(sigStructure(protected, payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Encode(Tag{Number: tagSign1, Value: Array{Bytes(protected), Map{}, Bytes(payload), Bytes(signature)}})
+	}
+
+	// The control: the same hand-built structure with the real identifier
+	// verifies, so a refusal below is about the identifier and nothing else.
+	if _, err := Verify1(forge(Int(algEdDSA)), keys); err != nil {
+		t.Fatalf("the hand-built structure does not verify with a sound header: %v", err)
+	}
+
+	wrapped := uint64(1<<64 - 8) // the bits of int64(-8)
+	_, err := Verify1(forge(Uint(wrapped)), keys)
+	if err == nil {
+		t.Fatal("an unsigned algorithm identifier was read as EdDSA and verified")
+	}
+	if !errors.Is(err, ErrMalformed) {
+		t.Errorf("refused, but not as malformed: %v", err)
+	}
+
+	header := func(alg uint64) []byte {
+		return Encode(Map{
+			{Key: Uint(labelAlg), Value: Uint(alg)},
+			{Key: Uint(labelKeyID), Value: Bytes("k1")},
+		})
+	}
+	// One past the largest value an int64 holds is the first that wraps.
+	if _, err := readProtected(header(1 << 63)); err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Errorf("2^63 as an algorithm: got %v, want out of range", err)
+	}
+	// The largest that fits is read as itself, and refused later as an
+	// algorithm nobody implements rather than as a broken header.
+	h, err := readProtected(header(1<<63 - 1))
+	if err != nil || h.alg != 1<<63-1 {
+		t.Errorf("2^63-1 as an algorithm: got %d, %v", h.alg, err)
+	}
+}
+
+// The same narrowing on the verifiable data structure. It could not make a
+// proof verify — only one identifier is accepted — but the refusal quoted a
+// negative number the receipt never carried.
+func TestAVerifiableDataStructureIdentifierIsNotWrapped(t *testing.T) {
+	header := func(vds uint64) []byte {
+		return Encode(Map{
+			{Key: Uint(labelAlg), Value: Int(algEdDSA)},
+			{Key: Uint(labelKeyID), Value: Bytes("k1")},
+			{Key: Uint(labelVDS), Value: Uint(vds)},
+		})
+	}
+	if _, err := readProtected(header(1 << 63)); err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Errorf("2^63: got %v, want out of range", err)
+	}
+	h, err := readProtected(header(1<<63 - 1))
+	if err != nil || !h.hasVDS || h.vds != 1<<63-1 {
+		t.Errorf("2^63-1: got %d, %v", h.vds, err)
 	}
 }

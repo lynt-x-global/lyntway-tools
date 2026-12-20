@@ -206,6 +206,26 @@ func TestProviderForKeyMatchesOnThePrefixAndNothingElse(t *testing.T) {
 	}
 }
 
+// Stripe's publishable key begins pk_, and so does a ClickUp token. One is
+// printed in page source by design and the other is a credential; the
+// shipped catalog must tell them apart, or the commit gate calls the first
+// a ClickUp key.
+func TestAStripePublishableKeyIsNobodysKey(t *testing.T) {
+	for _, key := range []string{
+		"pk_live_51Hxy2KLmnOPqrsTUvwxYZ0123456789abcdefGHIJ",
+		"pk_test_51Hxy2KLmnOPqrsTUvwxYZ0123456789abcdefGHIJ",
+	} {
+		if got := ProviderForKey(key); len(got) != 0 {
+			t.Errorf("a publishable key was matched to %v", names(got))
+		}
+	}
+	// A ClickUp personal token is pk_, the account's number, and 32
+	// characters. It is still ClickUp's.
+	if got := ProviderForKey("pk_4753994_EXP7MPOJ7XQM5UJDV2M45MPF0YHH5YHO"); len(got) != 1 || got[0].Name != "clickup" {
+		t.Errorf("a ClickUp token resolved to %v", names(got))
+	}
+}
+
 func names(entries []Entry) []string {
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -253,6 +273,40 @@ func TestResolveFillsTheCustomersIdentifierAndRefusesOneThatSplitsTheCredential(
 				t.Errorf("Resolve(%v) = %+v, want an error", tc.values, out.AuthUser)
 			}
 		})
+	}
+}
+
+// models.json is the one file whose entries are model providers, and the
+// receipt for a prompt has to say model. An entry there filed as an HTTP
+// API would have every prompt receipted as an ordinary request; a model
+// surface anywhere else is still refused.
+func TestOnlyTheModelsFileReachesTheModelSurface(t *testing.T) {
+	entry := func(vertical, surface, extra string) string {
+		return `[{"name":"acme","label":"Acme","vertical":"` + vertical + `",
+			"url_template":"https://{resource}.acme.example","template_field":"resource",
+			"surface":"` + surface + `","auth_scheme":"header","auth_header":"api-key",` + extra + `
+			"probe_path":"/v1/models","doc":"https://acme.example/docs","note":"n"}]`
+	}
+	load := func(file, body string) error {
+		_, err := LoadCatalog(fstest.MapFS{file: &fstest.MapFile{Data: []byte(body)}})
+		return err
+	}
+	if err := load("models.json", entry("models", "model", `"accepts_bearer_jwt":true,`)); err != nil {
+		t.Errorf("a model provider in models.json was refused: %v", err)
+	}
+	if err := load("models.json", entry("models", "http", "")); err == nil {
+		t.Error("an entry in models.json loaded as an ordinary HTTP API")
+	}
+	if err := load("email.json", entry("email", "model", "")); err == nil {
+		t.Error("the model surface was reached from a file that is not models.json")
+	}
+
+	// A token goes in Authorization, so it needs a provider whose key
+	// does not: with bearer there is no second place for it.
+	bearer := strings.Replace(entry("models", "model", `"accepts_bearer_jwt":true,`),
+		`"auth_scheme":"header","auth_header":"api-key"`, `"auth_scheme":"bearer"`, 1)
+	if err := load("models.json", bearer); err == nil || !strings.Contains(err.Error(), "accepts_bearer_jwt") {
+		t.Errorf("accepts_bearer_jwt with a bearer scheme: %v", err)
 	}
 }
 

@@ -42,10 +42,10 @@ func fakeJWTShort() string {
 }
 
 // fakeGitHubToken returns a synthetic GitHub personal access token.
-func fakeGitHubToken() string { return "gh" + "p_" + strings.Repeat("a", 36) }
+func fakeGitHubToken() string { return "gh" + "p_" + strings.Repeat("Qx7bR9mKp2Wa", 3) }
 
 // fakeGitHubOAuthToken returns a synthetic GitHub OAuth token.
-func fakeGitHubOAuthToken() string { return "gh" + "o_" + strings.Repeat("b", 40) }
+func fakeGitHubOAuthToken() string { return "gh" + "o_" + strings.Repeat("Qx7bR9mKp2Wb", 3) + "Tz4n" }
 
 // fakeSlackBotToken returns a synthetic Slack bot token.
 func fakeSlackBotToken() string { return "xo" + "xb-1234567890-abcdefghij" }
@@ -54,13 +54,13 @@ func fakeSlackBotToken() string { return "xo" + "xb-1234567890-abcdefghij" }
 func fakeSlackUserToken() string { return "xo" + "xp-9876543210-zyxwvutsrq" }
 
 // fakeStripeLiveKey returns a synthetic Stripe live secret key.
-func fakeStripeLiveKey() string { return "sk" + "_live_" + strings.Repeat("9", 20) }
+func fakeStripeLiveKey() string { return "sk" + "_live_" + strings.Repeat("Qx7bR9mKp2", 2) }
 
 // fakeStripeTestKey returns a synthetic Stripe publishable test key.
 func fakeStripeTestKey() string { return "pk" + "_test_" + strings.Repeat("z", 18) }
 
 // fakeAnthropicKey returns a synthetic Anthropic API key.
-func fakeAnthropicKey() string { return "sk" + "-ant-" + strings.Repeat("x", 24) }
+func fakeAnthropicKey() string { return "sk" + "-ant-" + strings.Repeat("Qx7bR9mKp2Wv", 2) }
 
 // fakeOpenAIKey returns a synthetic OpenAI project key.
 // 48 and not 22: the rule's floor was raised to 32 characters on
@@ -79,7 +79,9 @@ func fakePEMBlock(kind string) string {
 }
 
 // fakeAzureAccountKey returns a synthetic Azure storage connection fragment.
-func fakeAzureAccountKey() string { return "Account" + "Key=" + strings.Repeat("A", 64) + "==" }
+func fakeAzureAccountKey() string {
+	return "Account" + "Key=" + strings.Repeat("Qx7bR9mKp2Wv+/As", 4) + "=="
+}
 
 // --- PEM blocks ---------------------------------------------------------
 //
@@ -100,6 +102,11 @@ func pemFooter(kind string) string { return "-----" + "END " + kind + "PRIVATE" 
 // pemBlockHeader and pemBlockFooter are the PGP "BLOCK" spelling.
 func pemBlockHeader(kind string) string {
 	return "-----" + "BEGIN " + kind + "PRIVATE" + " KEY BLOCK-----"
+}
+
+// pemBlockFooter is the matching closing line.
+func pemBlockFooter(kind string) string {
+	return "-----" + "END " + kind + "PRIVATE" + " KEY BLOCK-----"
 }
 
 // pemBodyLine is one full-width line of a PEM body: base64, 64 characters, and
@@ -131,8 +138,8 @@ func TestPositiveFixturesStillMatch(t *testing.T) {
 		{"slack bot token", fakeSlackBotToken(), ClassSlackToken},
 		{"slack user token", fakeSlackUserToken(), ClassSlackToken},
 		{"stripe live key", fakeStripeLiveKey(), ClassStripeKey},
-		{"stripe test secret key", "sk" + "_test_" + strings.Repeat("7", 20), ClassStripeKey},
-		{"stripe restricted key", "rk" + "_live_" + strings.Repeat("5", 20), ClassStripeKey},
+		{"stripe test secret key", "sk" + "_test_" + strings.Repeat("Qx7bR9mKp7", 2), ClassStripeKey},
+		{"stripe restricted key", "rk" + "_live_" + strings.Repeat("Qx7bR9mKp5", 2), ClassStripeKey},
 		{"anthropic key", fakeAnthropicKey(), ClassAnthropicKey},
 		{"openai key", fakeOpenAIKey(), ClassOpenAIKey},
 		{"jwt", fakeJWT(), ClassJWT},

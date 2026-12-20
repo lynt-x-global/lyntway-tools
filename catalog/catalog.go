@@ -140,8 +140,11 @@ type Entry struct {
 	// lives in, so a listing and a file are the same set.
 	Vertical string `json:"vertical"`
 
-	// Surface is what sits there. Every entry is an ordinary HTTP API;
-	// a model provider is configured by the deployment instead.
+	// Surface is what sits there. An ordinary HTTP API in every file but
+	// two: mcp.json holds MCP servers, and models.json holds the model
+	// providers whose address is the customer's own. A model provider
+	// with one address for everybody is still configured by the
+	// deployment and has no entry here.
 	Surface receipt.Surface `json:"surface"`
 
 	// AuthScheme, AuthHeader and AuthUser are how the provider's own
@@ -150,6 +153,24 @@ type Entry struct {
 	AuthHeader string `json:"auth_header,omitempty"`
 	AuthUser   string `json:"auth_user,omitempty"`
 	AuthPrefix string `json:"auth_prefix,omitempty"`
+
+	// AcceptsBearerJWT says the provider documents a second credential
+	// beside its key: a signed access token from an identity service, sent
+	// as Authorization: Bearer. Azure OpenAI is the case. Its key goes in
+	// api-key and a Microsoft Entra token goes in Authorization, and an
+	// organisation that has switched key authentication off has only the
+	// second.
+	//
+	// The forwarder reads this to decide where a credential that arrived
+	// on a request belongs: one shaped like a JWT goes out as a bearer
+	// token, anything else in the header the entry names. Without it the
+	// token was placed in the key header and refused. It never applies to
+	// a stored key, because a token that expires within the hour is not a
+	// thing to store.
+	//
+	// Only with the header scheme: every other scheme already owns the
+	// Authorization header, so there would be nothing to choose between.
+	AcceptsBearerJWT bool `json:"accepts_bearer_jwt,omitempty"`
 
 	// KeyPrefixes are the fixed leading characters this provider's keys
 	// carry, when it fixes any — "key-" at Mailgun, "re_" at Resend.

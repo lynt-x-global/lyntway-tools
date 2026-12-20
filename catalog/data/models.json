@@ -1,0 +1,17 @@
+[
+  {
+    "name": "azure-openai",
+    "url_template": "https://{resource}.openai.azure.com",
+    "template_field": "resource",
+    "template_hint": "your Azure OpenAI resource name — contoso in contoso.openai.azure.com",
+    "vertical": "models",
+    "surface": "model",
+    "auth_scheme": "header",
+    "auth_header": "api-key",
+    "accepts_bearer_jwt": true,
+    "probe_path": "/openai/v1/models",
+    "label": "Azure OpenAI",
+    "note": "Azure OpenAI at your own resource, with the resource's key in the api-key header. Both of Azure's path shapes pass: /openai/deployments/{deployment}/chat/completions with its api-version query, and /openai/v1/. A Microsoft Entra token sent on the request in place of a key goes out as Authorization: Bearer; one is never stored. One route reaches one resource: a second resource, or one answering at services.ai.azure.com or any other host, needs an upstream of its own giving that address in full.",
+    "doc": "https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference#authentication"
+  }
+]

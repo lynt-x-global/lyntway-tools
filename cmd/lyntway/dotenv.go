@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lynt-x-global/lyntway-tools/detect"
 )
 
 // Reading a project's .env files, and rewriting the lines that hold a
@@ -126,6 +128,9 @@ var providerShapes = []providerShape{
 	{Upstream: "openai", Vars: []string{"OPENAI_API_KEY"}, Prefix: "sk-"},
 	{Upstream: "gemini", Vars: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}, Prefix: "AIza"},
 	{Upstream: "xai", Vars: []string{"XAI_API_KEY"}, Prefix: "xai-"},
+	// Groq's SDKs (groq, groq-sdk) read GROQ_API_KEY and GROQ_BASE_URL and
+	// append /openai/v1/… themselves, so the base URL is the bare route.
+	{Upstream: "groq", Vars: []string{"GROQ_API_KEY"}, Prefix: "gsk_"},
 	{Upstream: "mistral", Vars: []string{"MISTRAL_API_KEY"}},
 	{Upstream: "composio", Vars: []string{"COMPOSIO_API_KEY"}},
 	{Upstream: "arcade", Vars: []string{"ARCADE_API_KEY"}},
@@ -190,6 +195,14 @@ func classify(key, value string, extra []string, lyntwayKey string) (upstream, s
 	switch {
 	case value == "":
 		return "", "", false
+	case lyntwayKey != "" && value == lyntwayKey && byName == "gemini":
+		// What this command wrote for Gemini until December 2026. Google's
+		// SDK puts it in x-goog-api-key, where an unpaired value is read as
+		// the Gemini key itself, so every call was refused. The repair is
+		// left to the person rather than done here: this run would count
+		// it as a key migrated, and its receipt would say so.
+		return "", "holds the Lyntway key alone, which the gateway reads as a Gemini key and refuses; " +
+			"add a ~ to the end of it, and set " + geminiBaseURLVar + " (no Google SDK reads GEMINI_BASE_URL)", true
 	case lyntwayKey != "" && (value == lyntwayKey || strings.HasPrefix(value, lyntwayKey+"~")):
 		return "", "already routed through Lyntway", true
 	case strings.Contains(value, "~"):
@@ -208,7 +221,15 @@ func classify(key, value string, extra []string, lyntwayKey string) (upstream, s
 // looksLikePlaceholder catches the values people leave in a checked-in
 // .env so the shape of the file is known: they are not keys, and storing
 // one on the server would be a stored key that fails on first use.
+//
+// detect.IsPlaceholder first, which is the definition the gateway and the
+// extension apply; the words below are the .env spellings it does not
+// carry. Two definitions meant "your-api-key-here" was a key here and not
+// at the API.
 func looksLikePlaceholder(value string) bool {
+	if detect.IsPlaceholder(value) {
+		return true
+	}
 	lower := strings.ToLower(value)
 	for _, w := range []string{"your-key", "your_key", "yourkey", "xxxx", "changeme", "change-me", "change_me", "placeholder", "example", "..."} {
 		if strings.Contains(lower, w) {
@@ -261,6 +282,73 @@ func gatewayURL(origin, upstream string) string {
 	return origin + "/gw/" + upstream
 }
 
+// geminiBaseURLVar is the one environment variable Google's SDKs read a
+// Gemini base URL from: google-genai for Python (_base_url.py) and
+// @google/genai for Node (node_client.ts) both call
+// getenv("GOOGLE_GEMINI_BASE_URL"). Neither reads GEMINI_BASE_URL, which
+// is what deriving the name from GEMINI_API_KEY produced, so the migration
+// said "done" while every call still went to Google directly.
+const geminiBaseURLVar = "GOOGLE_GEMINI_BASE_URL"
+
+// baseURLVar is the variable that points an SDK at the gateway, for a
+// key found in keyVar.
+func baseURLVar(upstream, keyVar string) string {
+	if upstream == "gemini" {
+		return geminiBaseURLVar
+	}
+	return strings.TrimSuffix(keyVar, "_API_KEY") + "_BASE_URL"
+}
+
+// migratedKeyValue is what a provider-key variable is rewritten to.
+//
+// Gemini's value is the Lyntway key with an empty provider half, "lyk~".
+// Google's SDK sends the key in x-goog-api-key, the provider's own header,
+// and the gateway reads an unpaired value there as the Gemini key, whole —
+// so the bare Lyntway key was forwarded to Google as a Gemini key and the
+// call refused. Only a pair is read as ours in that header, and an empty
+// second half means "use the Gemini key you hold", which this command has
+// just stored.
+func migratedKeyValue(upstream, lyntwayKey string) string {
+	switch upstream {
+	case "anthropic":
+		return ""
+	case "gemini":
+		return lyntwayKey + "~"
+	}
+	return lyntwayKey
+}
+
+// geminiCodeNote is what an environment variable cannot do for a Gemini
+// client, said where the variables are written. Each line is prefixed with
+// indent.
+//
+// Google's SDKs before 3.0 call API version v1beta and read no variable
+// that changes it (GOOGLE_GENAI_API_VERSION arrived in 3.0, which also made
+// v1 the default). Through the gateway, v1beta/models/… answered an empty
+// 404 from Google for accounts created in December 2026 while v1 answered,
+// so an older client has to be told in code. GOOGLE_GENAI_API_VERSION is
+// not written: every SDK that reads it already defaults to v1.
+func geminiCodeNote(gw, indent string) string {
+	lines := []string{
+		"Gemini: google-genai (Python) and @google/genai (Node) read " + geminiBaseURLVar,
+		"and GEMINI_API_KEY or GOOGLE_API_KEY (GOOGLE_API_KEY wins when both are set).",
+		"A client that sets base_url or api_key in code ignores them; point it at",
+		"  " + gw + " and the key value above instead.",
+		"Before version 3.0 those SDKs call API version v1beta, which Google answered",
+		"through the gateway with an empty 404 for new keys. On an older SDK, upgrade",
+		"or set the version in code:",
+		`  Python: genai.Client(http_options={"api_version": "v1"})`,
+		`  Node:   new GoogleGenAI({httpOptions: {apiVersion: "v1"}})`,
+		"The retired google-generativeai package reads no base URL from the",
+		"environment at all; it has to move to google-genai.",
+	}
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(indent + l + "\n")
+	}
+	return b.String()
+}
+
 // providerBaseURLs maps upstream names to the base URLs the provider's own
 // documentation tells people to set. A base URL pointing here is not a
 // deliberate choice — it is the default, and the migration should replace
@@ -271,6 +359,10 @@ var providerBaseURLs = map[string][]string{
 	"gemini":    {"https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/v1"},
 	"xai":       {"https://api.x.ai", "https://api.x.ai/v1"},
 	"mistral":   {"https://api.mistral.ai", "https://api.mistral.ai/v1"},
+	// Only the bare host. https://api.groq.com/openai/v1 is what somebody
+	// sets when they point the OpenAI SDK at Groq, and rewriting that to
+	// /gw/groq would drop the /openai/v1 the OpenAI SDK does not add.
+	"groq": {"https://api.groq.com"},
 }
 
 // isProviderURL reports whether url is the provider's own address for this
@@ -300,7 +392,8 @@ func isProviderURL(upstream, url string) bool {
 // ANTHROPIC_API_KEY as x-api-key, which the gateway forwards to the
 // provider and does not authenticate. The Lyntway key has to arrive as a
 // bearer, and that SDK reads it from ANTHROPIC_AUTH_TOKEN, so the original
-// variable is emptied and the token line is added instead.
+// variable is emptied and the token line is added instead. Gemini is the
+// other: see migratedKeyValue and geminiBaseURLVar.
 func rewriteEnv(path string, items []candidate, c config) (string, error) {
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -328,13 +421,10 @@ func rewriteEnv(path string, items []candidate, c config) (string, error) {
 		if it.Export {
 			prefix = "export "
 		}
-		value := c.Key
-		if it.Upstream == "anthropic" {
-			value = ""
-		}
+		value := migratedKeyValue(it.Upstream, c.Key)
 		lines[it.Line] = envLine{Raw: fmt.Sprintf("%s%s=%s", prefix, it.Var, value), Key: it.Var, Value: value, Export: it.Export}
 
-		base := strings.TrimSuffix(it.Var, "_API_KEY") + "_BASE_URL"
+		base := baseURLVar(it.Upstream, it.Var)
 		gw := gatewayURL(c.Origin, it.Upstream)
 		if !defined[base] {
 			add = append(add, fmt.Sprintf("%s=%s", base, gw))

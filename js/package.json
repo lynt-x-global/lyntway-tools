@@ -1,0 +1,52 @@
+{
+  "name": "@lyntway/govern",
+  "version": "0.5.0",
+  "description": "Govern content and verify signed action receipts offline. Zero dependencies.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "keywords": [
+    "governance",
+    "ai-agents",
+    "receipts",
+    "attestation",
+    "pii",
+    "redaction",
+    "mcp",
+    "ed25519",
+    "audit"
+  ],
+  "bugs": {
+    "url": "https://github.com/lynt-x-global/lyntway-tools/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lynt-x-global/lyntway-tools.git",
+    "directory": "js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.0.0"
+  }
+}

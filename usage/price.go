@@ -5,20 +5,27 @@ import (
 	"math"
 )
 
-// Prices, and why none of them ships with the product.
+// Prices somebody typed.
 //
 // Nobody here knows what a customer pays. Providers publish list prices
-// that change without notice, negotiated rates differ, and a figure
-// produced from a stale table would be the one number a finance team
-// copies into a spreadsheet and never checks. So there is no built-in
-// price. Somebody who enters one gets an estimate labelled as such, at
-// that price, and nothing more.
+// that change without notice and negotiated rates differ, so a typed price
+// always wins over the list price table (listprices.go), and every
+// estimate says which of the two it was made at. The table exists so the
+// spend page says something on day one; it carries its as-of date on
+// every figure, because a stale table is the number a finance team copies
+// into a spreadsheet and never checks.
 
 // Price is what somebody said a million tokens cost them.
 type Price struct {
 	Upstream           string  `json:"upstream"`
 	PricePerMillionIn  float64 `json:"price_per_million_in"`
 	PricePerMillionOut float64 `json:"price_per_million_out"`
+
+	// PricePerMillionCachedIn is what input served from a provider's
+	// prompt cache costs, when somebody typed one. A pointer because absent
+	// and zero say different things: absent prices cached input at the full
+	// input rate and the spend page says so, zero says it was free.
+	PricePerMillionCachedIn *float64 `json:"price_per_million_cached_input,omitempty"`
 
 	// Currency is a label and nothing more — a few letters they chose,
 	// echoed beside every estimate made at this price. Optional, because
@@ -73,7 +80,11 @@ func RoundMoney(v float64) float64 { return math.Round(v*1e4) / 1e4 }
 
 // ValidPrice checks what somebody typed.
 func ValidPrice(p Price) error {
-	for _, v := range []float64{p.PricePerMillionIn, p.PricePerMillionOut} {
+	vals := []float64{p.PricePerMillionIn, p.PricePerMillionOut}
+	if p.PricePerMillionCachedIn != nil {
+		vals = append(vals, *p.PricePerMillionCachedIn)
+	}
+	for _, v := range vals {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 			return fmt.Errorf("a price must be a number of zero or more")
 		}

@@ -14,7 +14,7 @@ import (
 // credential-shaped literal that every other scanner on the machine will
 // report. The same trick detect/fixtures_test.go uses.
 func fakeAWSKey() string    { return "AKIA" + "J3QX7F2MNB4KD9PL" }
-func fakeAnthropic() string { return "sk" + "-ant-" + strings.Repeat("q", 24) }
+func fakeAnthropic() string { return "sk" + "-ant-" + strings.Repeat("Qx7bR9mKp2Wq", 2) }
 
 func write(t *testing.T, path, body string) {
 	t.Helper()

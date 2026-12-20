@@ -14,7 +14,7 @@ func TestAWebhookURLIsACredential(t *testing.T) {
 	}{
 		{
 			"slack incoming webhook", ClassSlackWebhook,
-			`post it to https://hooks.slack.com/services/T000AAAA/B111BBBB/xxxxxxxxxxxxxxxxxxxxxxxx`,
+			`post it to https://hooks.slack.com/services/T000AAAA/B111BBBB/Qx7bR9mKp2WvTz4nL8sJ3hYc`,
 		},
 		{
 			"slack workflow trigger", ClassSlackWebhook,
@@ -45,7 +45,7 @@ func TestAWebhookURLIsACredential(t *testing.T) {
 // of it would leave a working webhook on the wire, which is worse than not
 // matching at all because the receipt would say the value was protected.
 func TestTheWholeWebhookURLIsTheSpan(t *testing.T) {
-	url := `https://hooks.slack.com/services/T000AAAA/B111BBBB/xxxxxxxxxxxxxxxxxxxxxxxx`
+	url := `https://hooks.slack.com/services/T000AAAA/B111BBBB/Qx7bR9mKp2WvTz4nL8sJ3hYc`
 	text := `alerts go to ` + url + ` every morning`
 	for _, s := range Default().Scan([]byte(text)) {
 		if s.Class != ClassSlackWebhook {

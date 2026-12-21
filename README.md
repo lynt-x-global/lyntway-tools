@@ -1,6 +1,7 @@
 # Lyntway tools
 
 [![CI](https://github.com/lynt-x-global/lyntway-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/lynt-x-global/lyntway-tools/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/lynt-x-global/lyntway-tools/badge)](https://scorecard.dev/viewer/?uri=github.com/lynt-x-global/lyntway-tools)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 
 Four command-line tools, and the packages behind them. No third-party
@@ -11,6 +12,8 @@ tool that checks receipts can be read in an afternoon.
 
 A receipt is a signed record of what happened to one AI call. Get one, check
 it on your own machine, then change who it says made the call and watch it fail:
+
+![Verifying the sample receipt offline, then a copy with one field changed failing](docs/demo.svg)
 
 ```bash
 brew install lynt-x-global/lyntway/lyntway          # or a binary from Releases

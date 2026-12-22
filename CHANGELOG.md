@@ -2,6 +2,15 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
+## [0.13.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.13.0) — 2026-12-22
+
+An account on the hosted service lives in one region, Europe or the United States, and the CLI can now be told which.
+
+- `lyntway login --region eu|us` and `lyntway device --region eu|us` (install and uninstall): `eu` is https://lyntway.com, `us` is https://us.lyntway.com. With no flag the CLI signs in where it always did, https://lyntway.com. `--url` still works and wins over `--region`, for a self-hosted deployment. The two addresses are fixed in the binary, not fetched, so no network answer can redirect a sign-in.
+- The on-device agent's connection report counts https://us.lyntway.com as the gateway, as it already did https://lyntway.com, instead of listing it as an AI host reached around Lyntway.
+- The advice on where to revoke a Lyntway key found in an agent transcript pointed at a page that did not exist. It now names `/api-keys` on the deployment this machine is signed in to, or https://lyntway.com when it is signed in to none.
+- `govern`: a new `ErrChainBusy` error for a receipt chain that could not be taken in time. No receipt was issued and the caller may retry.
+
 ## [0.12.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.12.0) — 2026-12-20
 
 This is the first release since the repository was opened to outside contributors.

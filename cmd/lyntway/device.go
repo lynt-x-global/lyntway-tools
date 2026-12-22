@@ -69,6 +69,8 @@ func knownInstallFlag(a string) bool {
 		return true
 	case a == "--url" || strings.HasPrefix(a, "--url="):
 		return true
+	case a == "--region" || strings.HasPrefix(a, "--region="):
+		return true
 	case a == "--no-proxy":
 		return true
 	}
@@ -83,7 +85,8 @@ func deviceUsage() {
 	fmt.Fprintln(stdout, `lyntway device — install and manage the on-device governance agent
 
 Usage:
-  lyntway device [--key KEY] [--url URL] [--no-proxy]   install and enrol
+  lyntway device [--key KEY] [--region eu|us] [--url URL] [--no-proxy]
+                                                        install and enrol
   lyntway device start | stop | restart | status        control a running agent
   lyntway device doctor                                 check its health
   lyntway device uninstall                              remove it
@@ -93,7 +96,9 @@ Options:
   --key KEY    an enrollment key from the console at /on-device. Single-use,
                and it expires. Without one, and with nothing already signed in,
                the install stops rather than leaving an agent that cannot report.
-  --url URL    a self-hosted Lyntway (default https://lyntway.com)
+  --region R   the region your company signed up in: eu (https://lyntway.com,
+               the default) or us (https://us.lyntway.com)
+  --url URL    a self-hosted Lyntway; wins over --region
   --no-proxy   install without changing this machine's system proxy
   --local      remove the agent without an uninstall token. For a machine
                whose network the agent itself has broken, which is the one
@@ -250,8 +255,8 @@ func deviceInstall(args []string) error {
 	var apiKey, keyID string
 
 	// Parse flags.
-	var enrollKey string
-	var noProxy bool
+	var enrollKey, region string
+	var noProxy, urlGiven bool
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--key" && i+1 < len(args):
@@ -261,12 +266,24 @@ func deviceInstall(args []string) error {
 			enrollKey = strings.TrimPrefix(args[i], "--key=")
 		case args[i] == "--url" && i+1 < len(args):
 			origin = strings.TrimRight(args[i+1], "/")
+			urlGiven = true
 			i++
 		case strings.HasPrefix(args[i], "--url="):
 			origin = strings.TrimRight(strings.TrimPrefix(args[i], "--url="), "/")
+			urlGiven = true
+		case args[i] == "--region" && i+1 < len(args):
+			region = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--region="):
+			region = strings.TrimPrefix(args[i], "--region=")
 		case args[i] == "--no-proxy":
 			noProxy = true
 		}
+	}
+	// --region names a hosted region; --url, given as well, wins.
+	var regionErr error
+	if origin, regionErr = originForRegion(region, origin, urlGiven); regionErr != nil {
+		return regionErr
 	}
 
 	fmt.Fprintln(stdout, "Step 1/5: Authentication")
@@ -491,16 +508,30 @@ func deviceUninstall(args []string) error {
 	// Parse --url and --local.
 	origin := defaultOrigin
 	localOnly := false
+	var region string
+	var urlGiven bool
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--url" && i+1 < len(args):
 			origin = strings.TrimRight(args[i+1], "/")
+			urlGiven = true
 			i++
 		case strings.HasPrefix(args[i], "--url="):
 			origin = strings.TrimRight(strings.TrimPrefix(args[i], "--url="), "/")
+			urlGiven = true
+		case args[i] == "--region" && i+1 < len(args):
+			region = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--region="):
+			region = strings.TrimPrefix(args[i], "--region=")
 		case args[i] == "--local":
 			localOnly = true
 		}
+	}
+	// --region names a hosted region; --url, given as well, wins.
+	var regionErr error
+	if origin, regionErr = originForRegion(region, origin, urlGiven); regionErr != nil {
+		return regionErr
 	}
 
 	// Load saved config for origin and machine identity.

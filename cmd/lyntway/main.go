@@ -202,6 +202,7 @@ func usageTo(w io.Writer) {
 Usage:
   lyntway setup          sign in, scan, migrate keys, route tools — all in one
   lyntway login          connect this machine to an account
+                         (--region us for one in the United States region)
   lyntway connect        from this project to its first request through Lyntway:
                          scan, sign in, move the .env keys (after asking), test
   lyntway connect --undo put this project's .env files back from their backups
@@ -358,12 +359,19 @@ func saveConfig(c config) (string, error) {
 
 func login(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
-	origin := fs.String("url", defaultOrigin, "the Lyntway address to use")
+	origin := fs.String("url", defaultOrigin, "the Lyntway address to use; wins over --region")
+	region := fs.String("region", "", "the region your company signed up in: eu (https://lyntway.com, the default) or us (https://us.lyntway.com)")
 	key := fs.String("key", "", "an API key from your console; without one, this machine is linked from the browser")
 	keyID := fs.String("key-id", "", "the id of that key, shown beside it at /api-keys (only needed later, by `keys sign`)")
 	_ = fs.Parse(args)
+	urlGiven := false
+	fs.Visit(func(f *flag.Flag) { urlGiven = urlGiven || f.Name == "url" })
+	chosen, err := originForRegion(*region, *origin, urlGiven)
+	if err != nil {
+		return err
+	}
 
-	c := config{Origin: strings.TrimRight(strings.TrimSpace(*origin), "/"), Key: strings.TrimSpace(*key), KeyID: strings.TrimSpace(*keyID)}
+	c := config{Origin: chosen, Key: strings.TrimSpace(*key), KeyID: strings.TrimSpace(*keyID)}
 	if c.Origin == "" {
 		return fmt.Errorf("an address is needed: --url https://lyntway.com")
 	}

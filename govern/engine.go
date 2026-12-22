@@ -146,6 +146,16 @@ type ChainLocker interface {
 	LockChain(chainID string, place func(nextSeq uint64, head string, found bool) (uint64, string, error)) error
 }
 
+// ErrChainBusy reports that a chain could not be taken in time because
+// other receipts were already queued on it.
+//
+// No receipt was issued and nothing was released: the caller may retry.
+// It exists so that a chain under load answers "busy, try again" quickly
+// instead of every waiting request holding a database connection until
+// its deadline, which on 21 December 2026 starved every other tenant on
+// the replica (load test, 50 requests a second on one chain).
+var ErrChainBusy = errors.New("govern: the receipt chain is busy")
+
 // ChainPersistError reports that a receipt was issued but its chain
 // position could not be saved.
 //

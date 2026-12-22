@@ -291,7 +291,13 @@ func historyReport(res agentsecrets.Result, creds []agentsecrets.Credential, all
 	// knowing where are different problems and only the second one is
 	// ours to solve. No key is named to any of these pages — we cannot
 	// tell which key it is without sending the value somewhere.
-	if advice := agentsecrets.RotationAdvice(creds); len(advice) > 0 {
+	// A Lyntway key is sent to the console of the region this machine is
+	// signed in to, when it is signed in to one.
+	signedInTo := ""
+	if c, err := loadConfig(); err == nil {
+		signedInTo = c.Origin
+	}
+	if advice := agentsecrets.RotationAdviceAt(creds, signedInTo); len(advice) > 0 {
 		fmt.Fprint(stdout, "\n  Where to revoke, heaviest first:\n")
 		for _, line := range advice {
 			fmt.Fprintf(stdout, "    %s\n", line)

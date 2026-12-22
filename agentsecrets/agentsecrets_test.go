@@ -455,6 +455,23 @@ func TestRotationAdviceNamesAPageForEachProviderAndGuessesAtNothing(t *testing.T
 	}
 }
 
+// A Lyntway key is revoked in the console of the region that issued it,
+// and the machine's own sign-in is the only hint of which that is. The
+// default must be a page that is served.
+func TestALyntwayKeyIsSentToTheConsoleThisMachineUses(t *testing.T) {
+	creds := []Credential{{Label: "Lyntway key", Class: string(detect.ClassLyntwayKey)}}
+	if got := RotationAdvice(creds); len(got) != 1 || got[0] != "Lyntway key — https://lyntway.com/api-keys" {
+		t.Errorf("default advice = %v", got)
+	}
+	if got := RotationAdviceAt(creds, "https://us.lyntway.com/"); len(got) != 1 || got[0] != "Lyntway key — https://us.lyntway.com/api-keys" {
+		t.Errorf("signed in to the US region, advice = %v", got)
+	}
+	// Somebody else's credential is never sent to our console.
+	if got := RotationAdviceAt([]Credential{{Label: "Stripe key", Class: "secret.stripe_key"}}, "https://us.lyntway.com"); len(got) != 1 || !strings.Contains(got[0], "dashboard.stripe.com") {
+		t.Errorf("a Stripe key was moved: %v", got)
+	}
+}
+
 // The one way this package can come up short while Complete() stays true.
 func TestEveryPlatformWeHaveNotRunOnSaysSo(t *testing.T) {
 	if c := PlatformCaveat("darwin"); c != "" {

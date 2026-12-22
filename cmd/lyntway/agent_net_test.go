@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -223,6 +224,21 @@ func assertConns(t *testing.T, got, want []tcpConn) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("connection %d:\n got %+v\nwant %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// Each region is our own gateway. A connection to the United States region
+// counted as an AI host the machine reached around us would report the
+// gateway as a gap in coverage.
+func TestEveryRegionIsKnownAsTheGateway(t *testing.T) {
+	for _, origin := range regionOrigins {
+		host := strings.TrimPrefix(origin, "https://")
+		if _, ok := matchAIHostName(host); !ok {
+			t.Errorf("%s is not recognised", host)
+		}
+		if up := upstreamForHost(host); up != "lyntway" {
+			t.Errorf("%s is treated as upstream %q, want lyntway", host, up)
 		}
 	}
 }

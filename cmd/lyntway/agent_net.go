@@ -78,7 +78,10 @@ var aiHosts = []aiHostDef{
 	{"api2.cursor.sh", ""}, {"api3.cursor.sh", ""}, {"api4.cursor.sh", ""}, {"repo42.cursor.sh", ""},
 	{"server.codeium.com", ""}, {"inference.codeium.com", ""}, {"server.self-serve.windsurf.com", ""},
 	{"copilot.microsoft.com", ""}, {"ampcode.com", ""},
-	{"lyntway.com", "lyntway"},
+	// Every region is ours. Matched exactly, like every entry here, so a
+	// region is listed by name: a laptop signed in to the United States
+	// region talking to it is the gateway, not an AI host it went around.
+	{"lyntway.com", "lyntway"}, {"us.lyntway.com", "lyntway"},
 }
 
 // aiHostSuffixes are families with per-customer names, which cannot be

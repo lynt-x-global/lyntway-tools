@@ -1,6 +1,10 @@
 package agentsecrets
 
-import "github.com/lynt-x-global/lyntway-tools/detect"
+import (
+	"strings"
+
+	"github.com/lynt-x-global/lyntway-tools/detect"
+)
 
 // Where each kind of credential is revoked.
 //
@@ -29,7 +33,7 @@ var rotateAt = map[detect.Class]string{
 	detect.ClassOpenAIKey:    "https://platform.openai.com/api-keys",
 	detect.ClassAnthropicKey: "https://console.anthropic.com/settings/keys",
 	detect.ClassSupabaseKey:  "https://supabase.com/dashboard/project/_/settings/api-keys",
-	detect.ClassLyntwayKey:   "https://lyntway.com/app/keys",
+	detect.ClassLyntwayKey:   defaultLyntwayOrigin + lyntwayKeysPath,
 	detect.ClassAzureConnStr: "https://portal.azure.com",
 
 	// The prefixed vendor credentials. Each points at the page that lists
@@ -125,9 +129,37 @@ var rotateAt = map[detect.Class]string{
 	//                   to do.
 }
 
+// defaultLyntwayOrigin and lyntwayKeysPath are where a Lyntway key is
+// revoked when nothing better is known.
+//
+// /api-keys rather than the /app/keys this said before: /app is the old
+// single-page entry and nothing below it was ever served, so the one link
+// in this table to our own console was a 404.
+const (
+	defaultLyntwayOrigin = "https://lyntway.com"
+	lyntwayKeysPath      = "/api-keys"
+)
+
 // RotateURL returns the page where a credential of this class is revoked,
 // or "" when naming one would be a guess.
 func RotateURL(class detect.Class) string { return rotateAt[class] }
+
+// rotateURLAt is RotateURL with a Lyntway key sent to the deployment this
+// machine is signed in to.
+//
+// Each region is its own console with its own keys, and nothing in a key
+// says which one issued it. The machine's own sign-in is the best evidence
+// there is, and it is still evidence about the machine and not the key —
+// but sending somebody signed in to https://us.lyntway.com to the European
+// console is the wrong-console mistake this table exists to avoid.
+func rotateURLAt(class detect.Class, lyntwayOrigin string) string {
+	if class == detect.ClassLyntwayKey {
+		if o := strings.TrimRight(strings.TrimSpace(lyntwayOrigin), "/"); strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://") {
+			return o + lyntwayKeysPath
+		}
+	}
+	return RotateURL(class)
+}
 
 // RotationAdvice returns one line per distinct provider in the result,
 // ordered by how many credentials of that provider were found, so the
@@ -137,6 +169,12 @@ func RotateURL(class detect.Class) string { return rotateAt[class] }
 // page for a provider nobody has a key for is noise in a report whose
 // whole job is to be short enough to act on.
 func RotationAdvice(creds []Credential) []string {
+	return RotationAdviceAt(creds, "")
+}
+
+// RotationAdviceAt is RotationAdvice for a machine signed in to the
+// Lyntway deployment at lyntwayOrigin; empty means https://lyntway.com.
+func RotationAdviceAt(creds []Credential, lyntwayOrigin string) []string {
 	type row struct {
 		label string
 		url   string
@@ -145,7 +183,7 @@ func RotationAdvice(creds []Credential) []string {
 	seen := map[string]*row{}
 	var order []*row
 	for _, c := range creds {
-		url := RotateURL(detect.Class(c.Class))
+		url := rotateURLAt(detect.Class(c.Class), lyntwayOrigin)
 		if url == "" {
 			continue
 		}

@@ -1,5 +1,13 @@
 """LiteLLM callback: record what LiteLLM sent, without standing in its way.
 
+To inspect, refuse or substitute *before* a call leaves, use the guardrail
+instead: add Lyntway to the LiteLLM proxy's config.yaml as a
+``generic_guardrail_api`` guardrail with ``api_base`` set to your Lyntway
+address (https://lyntway.com/docs#litellm-guardrail). It needs nothing
+installed, and its receipts are ``observed``. This callback remains for
+LiteLLM used as a library, where no proxy runs a guardrail, and for
+anything else that can only be recorded after the fact.
+
 Why this exists at all
 ----------------------
 

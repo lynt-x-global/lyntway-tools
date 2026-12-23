@@ -1,7 +1,7 @@
 {
   "name": "lyntway",
-  "version": "0.13.0",
-  "lyntwayTools": "0.13.0",
+  "version": "0.14.0",
+  "lyntwayTools": "0.14.0",
   "description": "Find out what your AI coding tools have already seen — npx lyntway secure. Reads the transcripts, prompt histories, pasted buffers and MCP configs that Claude Code, Codex, Cursor and six others leave on your disk, and reports the credentials in them. Sends nothing, needs no account, and prints no key. Then makes your editor refuse a prompt carrying one. Ships lyntway-verify, which checks a receipt offline with no account.",
   "license": "Apache-2.0",
   "bin": {

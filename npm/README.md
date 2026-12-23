@@ -28,7 +28,7 @@ The binary for your platform is downloaded from the public
 and checked against that release's `SHA256SUMS` before it is made
 executable. A mismatch installs nothing.
 
-From the first lyntway-tools release after v0.13.0, every release is built in that repository's
+From lyntway-tools v0.14.0, every release is built in that repository's
 own GitHub Actions and signed with Sigstore, so you can also check where the
 binary came from. The installer does not need `cosign` or `gh`; this is for
 anybody who wants to check for themselves:

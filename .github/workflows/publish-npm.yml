@@ -1,0 +1,222 @@
+# Publish the `lyntway` npm package (npm/ here) with npm trusted publishing
+# and provenance: no npm token anywhere, and a signed statement on npmjs.com
+# that this repository's workflow, at this tag, built the tarball.
+#
+# The package is a downloader. Its postinstall fetches the lyntway-tools
+# release named by `lyntwayTools` in npm/package.json and checks it against
+# that release's SHA256SUMS. So what this workflow guards is the pin: it
+# refuses to publish unless that release exists, is published (not a draft),
+# its SHA256SUMS carries a Sigstore signature from release.yml at that tag,
+# every archive matches, and every archive has build provenance. Then it
+# packs the tarball, installs it on Linux, macOS and Windows against the real
+# release, and runs every binary. Only then does it publish.
+#
+# It lives here and not in lyntway-core because npm will only record
+# provenance for a public repository, and checks the package's repository
+# field against the repository that built it. Both point here.
+#
+# To publish: set "version" (and "lyntwayTools" if the binaries changed) in
+# packages/lyntway-cli/package.json upstream, mirror, then tag the merge
+#   cli-v<version>
+# A manual run is a dry run unless dry_run is unticked, and an unticked run
+# must be started on that tag.
+#
+# One-time setup on npmjs.com (package settings -> Trusted Publisher):
+#   GitHub Actions, organisation lynt-x-global, repository lyntway-tools,
+#   workflow publish-npm.yml, environment release.
+name: Publish to npm
+
+on:
+  push:
+    tags: ['cli-v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Check and install everything, publish nothing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: The release it points at is real and signed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read       # to read the release
+      attestations: read   # to read the release's build provenance
+    outputs:
+      version: ${{ steps.versions.outputs.version }}
+      tools: ${{ steps.versions.outputs.tools }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Versions, and the tag that names them
+        id: versions
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./npm/package.json').version")
+          tools=$(node -p "require('./npm/package.json').lyntwayTools || ''")
+          semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          printf '%s\n' "$version" | grep -qE "$semver" || { echo "::error::npm/package.json version '$version' is not a semantic version"; exit 1; }
+          printf '%s\n' "$tools" | grep -qE "$semver" || { echo "::error::npm/package.json lyntwayTools '$tools' is not a semantic version"; exit 1; }
+          publishing=true
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$DRY_RUN" != false ]; then publishing=false; fi
+          if [ "$publishing" = true ] && [ "$GITHUB_REF" != "refs/tags/cli-v$version" ]; then
+            echo "::error::publishing $version needs to run on the tag cli-v$version, not $GITHUB_REF. The provenance records the ref, and it should name what was published."
+            exit 1
+          fi
+          if [ "$publishing" = true ]; then
+            git fetch --no-tags --quiet origin main
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+              || { echo "::error::cli-v$version is not on main"; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+          echo "lyntway $version (npm) points at lyntway-tools v$tools"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+
+      # A draft is invisible to everybody who will run `npm install`, and a
+      # pin to it 404s on every machine.
+      - name: The release is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLS: ${{ steps.versions.outputs.tools }}
+        run: |
+          set -euo pipefail
+          if ! draft=$(gh release view "v$TOOLS" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            echo "::error::there is no release v$TOOLS. Publish the binaries first; the npm pin comes after them, never before."
+            exit 1
+          fi
+          if [ "$draft" != false ]; then
+            echo "::error::v$TOOLS is still a draft. Publish it on the releases page first."
+            exit 1
+          fi
+          gh release download "v$TOOLS" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/rel" \
+            --pattern SHA256SUMS --pattern SHA256SUMS.sigstore.json --pattern "lyntway_${TOOLS}_*"
+
+      # v0.13.0 and earlier were built by hand and have no bundle. They
+      # fail here, on purpose: the point of this workflow is that npm never
+      # again points at binaries whose origin cannot be checked.
+      - name: Signatures, checksums and provenance verify
+        working-directory: ${{ runner.temp }}/rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLS: ${{ steps.versions.outputs.tools }}
+        run: |
+          set -euo pipefail
+          [ -f SHA256SUMS.sigstore.json ] || { echo "::error::v$TOOLS has no SHA256SUMS.sigstore.json, so where its binaries came from cannot be checked. Pin a release built by release.yml."; exit 1; }
+          cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/v$TOOLS" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          # Every archive the installer can ask for, by the names it builds.
+          for p in darwin_amd64.tar.gz darwin_arm64.tar.gz linux_amd64.tar.gz linux_arm64.tar.gz windows_amd64.zip windows_arm64.zip; do
+            f="lyntway_${TOOLS}_$p"
+            [ -f "$f" ] || { echo "::error::v$TOOLS has no $f, and the installer will ask for it"; exit 1; }
+            grep -q "  $f\$" SHA256SUMS || { echo "::error::SHA256SUMS names no $f"; exit 1; }
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/v$TOOLS" > /dev/null
+            echo "provenance verified: $f"
+          done
+          sha256sum -c --ignore-missing SHA256SUMS
+
+  # The installer has three code paths that matter: tar on macOS and Linux,
+  # PowerShell's Expand-Archive on Windows. Each is run for real, from the
+  # packed tarball, against the release, before anything is published. The
+  # postinstall exits 0 on a failed download so as not to break a whole
+  # dependency tree, which is why each binary's version is checked rather
+  # than the install's exit status.
+  install:
+    name: Install the packed tarball (${{ matrix.os }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Pack, install in an empty directory, run every binary
+        shell: bash
+        env:
+          TOOLS: ${{ needs.check.outputs.tools }}
+        run: |
+          set -euo pipefail
+          pack="$RUNNER_TEMP/pack"; try="$RUNNER_TEMP/try"
+          mkdir -p "$pack" "$try"
+          (cd npm && npm pack --pack-destination "$pack")
+          cd "$try"
+          npm init -y > /dev/null
+          npm install --foreground-scripts --no-audit --no-fund "$pack"/lyntway-*.tgz
+          for t in lyntway lyntway-verify lyntway-mcp lyntway-dbgateway; do
+            got=$("./node_modules/.bin/$t" -version)
+            [ "$got" = "$TOOLS" ] || { echo "::error::$t reports '$got', expected $TOOLS"; exit 1; }
+            echo "$t $got"
+          done
+
+  publish:
+    name: Publish
+    needs: [check, install]
+    if: github.event_name == 'push' || inputs.dry_run == false
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write   # exchanged with npm for a one-time publish credential, and signs the provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm 11.5.1 or later. An exact version, so a
+      # registry change cannot hand this job a different npm than was
+      # reviewed.
+      - name: npm that can publish without a token
+        run: |
+          npm install -g npm@11.21.3
+          npm --version
+
+      - name: Inspect the tarball
+        working-directory: npm
+        run: |
+          set -euo pipefail
+          npm pack --dry-run 2>&1 | tee "$RUNNER_TEMP/pack.txt"
+          for f in bin/lyntway.js bin/lyntway-verify.js bin/lyntway-mcp.js bin/lyntway-dbgateway.js install.js LICENSE README.md; do
+            grep -q "$f" "$RUNNER_TEMP/pack.txt" || { echo "::error::$f is missing from the tarball"; exit 1; }
+          done
+          # vendor/ is what the postinstall writes. Publishing it would ship
+          # one platform's binary to every platform.
+          if grep -q 'vendor/' "$RUNNER_TEMP/pack.txt"; then echo "::error::a downloaded binary would be published"; exit 1; fi
+
+      # No NODE_AUTH_TOKEN, on purpose. Without the trusted publisher
+      # registered on npmjs.com this fails, and nothing falls back to a
+      # stored credential.
+      - name: Publish with provenance
+        working-directory: npm
+        run: npm publish --provenance --access public

@@ -28,7 +28,28 @@ The binary for your platform is downloaded from the public
 and checked against that release's `SHA256SUMS` before it is made
 executable. A mismatch installs nothing.
 
-macOS and Linux, on x64 and arm64. Anywhere else:
+From the first lyntway-tools release after v0.13.0, every release is built in that repository's
+own GitHub Actions and signed with Sigstore, so you can also check where the
+binary came from. The installer does not need `cosign` or `gh`; this is for
+anybody who wants to check for themselves:
+
+```bash
+V=0.14.0   # the release this package installs: "lyntwayTools" in its package.json
+gh release download "v$V" --repo lynt-x-global/lyntway-tools --pattern 'SHA256SUMS*'
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/lynt-x-global/lyntway-tools/.github/workflows/release.yml@refs/tags/v$V" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify "lyntway_${V}_linux_amd64.tar.gz" --repo lynt-x-global/lyntway-tools \
+  --signer-workflow lynt-x-global/lyntway-tools/.github/workflows/release.yml
+```
+
+The second command needs that archive downloaded too. What each check proves,
+and how to rebuild a release byte for byte, is in
+[docs/VERIFYING.md](https://github.com/lynt-x-global/lyntway-tools/blob/main/docs/VERIFYING.md).
+The package itself is published with npm provenance from the same repository:
+`npm audit signatures` checks it.
+
+macOS, Linux and Windows, on x64 and arm64. Anywhere else:
 
 ```bash
 brew install lynt-x-global/lyntway/lyntway

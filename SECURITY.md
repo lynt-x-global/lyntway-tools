@@ -52,6 +52,21 @@ expected to live in a key management service and never enter the
 application process. `Ed25519Signer` holds a key in memory by design and is
 intended for development, tests, and air-gapped builds.
 
+## Verifying a release of the command-line tools
+
+Releases of lyntway-tools after v0.13.0 are built by that repository's own
+GitHub Actions from the tagged commit, and every asset is signed with
+Sigstore (keyless, bound to the release workflow at that tag) and carries
+GitHub build provenance and an SPDX SBOM. Two builds of a tag produce
+identical archives, so you can rebuild one and compare. The commands, and
+what each check does and does not prove, are in
+[docs/VERIFYING.md](https://github.com/lynt-x-global/lyntway-tools/blob/main/docs/VERIFYING.md).
+
+A release asset that fails those checks is a security report, not a support
+question. So is a release asset whose signature names any identity other
+than
+`https://github.com/lynt-x-global/lyntway-tools/.github/workflows/release.yml@refs/tags/v<version>`.
+
 ## Key rotation
 
 Signing keys rotate by issuing under a **new** key ID. A key ID is never

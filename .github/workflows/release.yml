@@ -1,0 +1,396 @@
+# Build, sign and attest a release of these tools, from the tag, and leave
+# it as a DRAFT for a person to read and publish.
+#
+# Until December 2026 the archives were cross-compiled by hand on one laptop
+# from a scratch copy of this tree. The checksums were right and nothing
+# said which commit, which Go, or whose machine had produced them. Now:
+#
+#   build   the archives, from the tagged commit, by scripts/build-tools-release.sh
+#           — the same script anybody can run on the same tag to compare. It is
+#           built twice here, from separate caches, and the run fails unless
+#           both builds match byte for byte.
+#   sign    every asset signed with Sigstore (cosign, keyless): the signature
+#           is bound to this workflow file at this tag, through GitHub's OIDC
+#           token, with no key to keep or leak. Each signature is a
+#           <asset>.sigstore.json bundle beside its asset. Plus GitHub artifact
+#           attestations: SLSA build provenance for every asset, and the SBOM
+#           attested against every archive.
+#   release a draft, with the verification commands in its notes.
+#
+# Names and layout are exactly what they have always been —
+# lyntway_<version>_<os>_<arch>.tar.gz|zip, four binaries flat at the root —
+# because the npm installer, the Homebrew formula and the curl installer all
+# read them, and renaming either breaks every install.
+#
+# Verification is in docs/VERIFYING.md. The identity a signature must carry:
+#   https://github.com/lynt-x-global/lyntway-tools/.github/workflows/release.yml@refs/tags/v<version>
+#   issued by https://token.actions.githubusercontent.com
+#
+# To release: push a tag vX.Y.Z on main. To rerun for an existing tag:
+#   gh workflow run release.yml --ref vX.Y.Z
+# Run from a branch it refuses, because the signature would name that branch
+# and nobody checking a tag would accept it.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: What is being released
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      runner: ${{ steps.signing.outputs.runner }}
+      macos: ${{ steps.signing.outputs.macos }}
+    steps:
+      - name: A semantic-version tag, and nothing else
+        id: version
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) ;;
+            *) echo "::error::run this on a tag (gh workflow run release.yml --ref vX.Y.Z), not $GITHUB_REF. A release signed from a branch carries an identity nobody verifying a tag expects."
+               exit 1 ;;
+          esac
+          version="${GITHUB_REF_NAME#v}"
+          if ! printf '%s\n' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::$GITHUB_REF_NAME is not v followed by a semantic version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "releasing $version from $GITHUB_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # 0.7.0's tag pointed at the previous release's source, because it was
+      # cut while the pull request was still open. The binaries were right
+      # and `go install …@v0.7.0` built the wrong program. A tag that is not
+      # on main is either that mistake or something worse.
+      - name: The tagged commit is on main
+        run: |
+          git fetch --no-tags --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Merge the source first, then tag the merge."
+            exit 1
+          fi
+          echo "$GITHUB_SHA is on main"
+
+      # OS code signing waits on certificates that have not been bought
+      # (docs/SIGNING.md upstream). When the Apple secrets exist the build
+      # moves to a macOS runner, where codesign and notarytool are; until
+      # then it builds on Linux, unsigned, and signing.json says so. Only
+      # whether each secret is set is read here, never its value.
+      - name: Is OS code signing configured
+        id: signing
+        env:
+          HAS_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' }}
+          HAS_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD != '' }}
+          HAS_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY != '' }}
+        run: |
+          if [ "$HAS_P12" = true ] && [ "$HAS_P12_PASSWORD" = true ] && [ "$HAS_IDENTITY" = true ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "runner=macos-latest" >> "$GITHUB_OUTPUT"
+            echo "macOS binaries will be signed with a Developer ID"
+          else
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+            echo "runner=ubuntu-latest" >> "$GITHUB_OUTPUT"
+            echo "::notice::macOS code signing is not configured (APPLE_DEVELOPER_ID_* secrets). The binaries ship without a Developer ID and signing.json says so. Sigstore signing below does not depend on it."
+          fi
+
+  build:
+    name: Build the archives
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Exactly the Go that go.mod names, and no cache: a cache is written by
+      # whichever run got there first, and a release must not be built from
+      # objects another workflow left behind.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # ── Optional: macOS code signing ──────────────────────────────────
+      # Runs only when plan found the Apple secrets. The certificate goes
+      # into a throwaway keychain that is deleted at the end of the job.
+      #   APPLE_DEVELOPER_ID_P12           base64 of the Developer ID .p12
+      #   APPLE_DEVELOPER_ID_P12_PASSWORD  its password
+      #   APPLE_DEVELOPER_ID_IDENTITY      "Developer ID Application: … (TEAMID)"
+      #   APPLE_NOTARY_KEY                 base64 of an App Store Connect .p8 (optional)
+      #   APPLE_NOTARY_KEY_ID, APPLE_NOTARY_ISSUER
+      - name: macOS signing identity
+        if: needs.plan.outputs.macos == 'true'
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/release.keychain-db"
+          kcpass="$(openssl rand -hex 24)"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
+          # shellcheck disable=SC2046  # the existing search list, one keychain per word
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          echo "LYNTWAY_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_KEY" ]; then
+            printf '%s' "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+            xcrun notarytool store-credentials lyntway-release --key "$RUNNER_TEMP/notary.p8" \
+              --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$kc"
+            rm -f "$RUNNER_TEMP/notary.p8"
+            echo "LYNTWAY_NOTARY_PROFILE=lyntway-release" >> "$GITHUB_ENV"
+            echo "LYNTWAY_NOTARY_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          else
+            echo "::notice::APPLE_NOTARY_KEY is not set: binaries will be signed but not notarised."
+          fi
+
+      # ── Optional: Windows code signing ────────────────────────────────
+      # Not wired, and said so rather than left silent. An Authenticode key
+      # must live in a hardware module, so signing means a vendor's cloud
+      # service and its tool, and that purchase has not been made. When it
+      # is: install the vendor's tool in this step and export
+      # LYNTWAY_WINDOWS_SIGN_CMD (a command that signs one file in place, with
+      # a timestamp) to GITHUB_ENV. build-tools-release.sh already uses it,
+      # and verify-signatures.sh refuses a signature with no timestamp.
+      - name: Windows signing
+        run: echo "::notice::Windows code signing is not configured. The .exe files ship without Authenticode and signing.json says so."
+
+      - name: Build
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          MACOS_SIGNING: ${{ needs.plan.outputs.macos }}
+          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ "$MACOS_SIGNING" = true ]; then
+            export LYNTWAY_MACOS_IDENTITY="$IDENTITY"
+          else
+            # A decision recorded in signing.json, not an omission.
+            export LYNTWAY_ALLOW_UNSIGNED=1
+          fi
+          scripts/build-tools-release.sh "$VERSION" . "$RUNNER_TEMP/dist"
+
+      - name: Signatures are what signing.json claims
+        if: needs.plan.outputs.macos == 'true'
+        run: scripts/verify-signatures.sh "$RUNNER_TEMP/dist"
+
+      # Reproducible is a claim, so it is tested on every release: a second
+      # build from a cold cache must produce the same bytes. Skipped when the
+      # macOS binaries were code-signed, because a signature carries its own
+      # timestamp and no two signings match — the unsigned build is what
+      # reproduces, and docs/VERIFYING.md says how to compare against it.
+      - name: A second build matches the first
+        if: needs.plan.outputs.macos != 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          GOCACHE="$RUNNER_TEMP/gocache-2" LYNTWAY_ALLOW_UNSIGNED=1 \
+            scripts/build-tools-release.sh "$VERSION" . "$RUNNER_TEMP/dist-2" > /dev/null
+          if ! diff "$RUNNER_TEMP/dist/SHA256SUMS" "$RUNNER_TEMP/dist-2/SHA256SUMS"; then
+            echo "::error::two builds of $GITHUB_SHA produced different archives. Nothing is published from a build that cannot be reproduced."
+            exit 1
+          fi
+          cmp "$RUNNER_TEMP/dist/lyntway_${VERSION}.spdx.json" "$RUNNER_TEMP/dist-2/lyntway_${VERSION}.spdx.json"
+          echo "two builds from separate caches match byte for byte"
+          rm -rf "$RUNNER_TEMP/dist-2" "$RUNNER_TEMP/gocache-2"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-dist
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Remove the keychain
+        if: always() && needs.plan.outputs.macos == 'true'
+        run: |
+          if [ -n "${LYNTWAY_KEYCHAIN:-}" ]; then security delete-keychain "$LYNTWAY_KEYCHAIN" || true; fi
+
+  sign:
+    name: Sign and attest
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    # The job that mints the signing identity. Required reviewers on this
+    # environment, if the owner sets them, make every release wait for a
+    # person before anything is signed.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write       # the OIDC token Sigstore's Fulcio exchanges for a certificate
+      attestations: write   # to store the provenance and SBOM attestations
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-dist
+          path: dist
+
+      # The artifact was written by another job. Before anything is signed,
+      # the set must be whole and agree with its own SHA256SUMS: no archive
+      # missing, none extra, none altered since the list was written.
+      - name: The archives match SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          for f in lyntway_"${VERSION}"_*; do
+            grep -q "  $f\$" SHA256SUMS || { echo "::error::$f is not named in SHA256SUMS"; exit 1; }
+          done
+          # The names the npm installer, Homebrew and the curl installer ask for.
+          for p in darwin_amd64.tar.gz darwin_arm64.tar.gz linux_amd64.tar.gz linux_arm64.tar.gz windows_amd64.zip windows_arm64.zip; do
+            test -f "lyntway_${VERSION}_$p" || { echo "::error::lyntway_${VERSION}_$p was not built"; exit 1; }
+          done
+          test -f "lyntway_${VERSION}.spdx.json"
+          test -f signing.json
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+
+      # Keyless: cosign gets a ten-minute certificate from Fulcio naming this
+      # workflow at this tag, signs, and records the signature in the Rekor
+      # transparency log. The bundle beside each file carries the
+      # certificate, the signature and the log's proof of inclusion, so it
+      # verifies offline later.
+      - name: Sign every asset with Sigstore
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for f in lyntway_"${VERSION}"_* "lyntway_${VERSION}.spdx.json" SHA256SUMS signing.json; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null
+            echo "signed $f"
+          done
+
+      # A signature nobody checked is a step that exited zero. Each bundle is
+      # verified here with the exact identity the documentation tells users
+      # to require, so a mismatch between the two is found before release.
+      - name: Every signature verifies as users will check it
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          id="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}"
+          for b in *.sigstore.json; do
+            cosign verify-blob "${b%.sigstore.json}" --bundle "$b" \
+              --certificate-identity "$id" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "verified ${b%.sigstore.json}"
+          done
+
+      - name: Build provenance for every asset
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/lyntway_*.tar.gz
+            dist/lyntway_*.zip
+            dist/lyntway_*.spdx.json
+            dist/SHA256SUMS
+
+      - name: The SBOM, attested against every archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/lyntway_*.tar.gz
+            dist/lyntway_*.zip
+          sbom-path: dist/lyntway_${{ needs.plan.outputs.version }}.spdx.json
+
+      - name: Every attestation verifies as users will check it
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for f in lyntway_"${VERSION}"_*; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" > /dev/null
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" \
+              --predicate-type https://spdx.dev/Document/v2.3 > /dev/null
+            echo "provenance and SBOM attested: $f"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: Draft the release
+    needs: [plan, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to create the draft release and upload its assets
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-dist
+          path: dist
+
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          sed -e "s/{{VERSION}}/${VERSION}/g" -e "s#{{COMMIT}}#${GITHUB_SHA}#g" \
+            .github/release-notes.md > "$RUNNER_TEMP/notes.md"
+          {
+            echo
+            echo '### SHA256SUMS'
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$RUNNER_TEMP/notes.md"
+
+      # A draft, never published from here. Somebody reads the notes and the
+      # asset list and presses Publish; until then `releases/latest` — which
+      # the curl installer follows — still names the previous release.
+      # An existing release is never replaced: assets people have already
+      # hashed must not change under the same name.
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::error::a release for $GITHUB_REF_NAME already exists. Delete the draft first if it should be rebuilt; a published release is never replaced."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" dist/*
+          echo "::notice::draft release $GITHUB_REF_NAME created with $(find dist -type f | wc -l) assets. Review it and publish."

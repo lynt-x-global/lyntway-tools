@@ -9,11 +9,17 @@ jobs:
     steps:
       # Pinned to commits, as the private repository's are: a tag can be moved.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with: {go-version-file: go.mod}
       - name: No third-party dependencies
         run: test -z "$(go list -m all | tail -n +2)"
       - run: go vet ./...
+      # The release packer is a single file outside the module's build, so
+      # `go vet ./...` does not reach it. A mistake in it would otherwise be
+      # found by the release.
+      - run: go vet scripts/releasetool.go
       - run: go test ./...
       - name: The shipped example verifies, and a tampered copy does not
         run: |
@@ -21,3 +27,31 @@ jobs:
           /tmp/lyntway-verify -keys examples/keys.json examples/receipt.json
           sed 's/tokenize/redact/' examples/receipt.json > /tmp/tampered.json
           if /tmp/lyntway-verify -keys examples/keys.json /tmp/tampered.json; then echo "a tampered receipt verified"; exit 1; fi
+      - name: Every action is pinned to a commit
+        run: scripts/ci/check-action-pins.sh
+
+  # The release workflow claims two builds of a tag are identical. This makes
+  # the same claim on every change, so a change that breaks it is found in
+  # its own pull request rather than by a failed release.
+  release-build:
+    name: Release build reproduces
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build twice from separate caches and compare
+        env:
+          LYNTWAY_ALLOW_UNSIGNED: '1'
+          LYNTWAY_UNTAGGED_OK: '1'
+        run: |
+          set -euo pipefail
+          GOCACHE="$RUNNER_TEMP/c1" scripts/build-tools-release.sh 0.0.0-ci . "$RUNNER_TEMP/d1"
+          GOCACHE="$RUNNER_TEMP/c2" scripts/build-tools-release.sh 0.0.0-ci . "$RUNNER_TEMP/d2" > /dev/null
+          diff "$RUNNER_TEMP/d1/SHA256SUMS" "$RUNNER_TEMP/d2/SHA256SUMS"
+          cmp "$RUNNER_TEMP/d1/lyntway_0.0.0-ci.spdx.json" "$RUNNER_TEMP/d2/lyntway_0.0.0-ci.spdx.json"
+          echo "two builds match byte for byte"

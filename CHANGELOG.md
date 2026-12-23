@@ -2,6 +2,16 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
+## [0.14.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.14.0) — 2026-12-23
+
+The binaries do what v0.13.0's did. What changed is how they are built and how anyone can check them.
+
+- Releases are now built, signed and attested by this repository's own workflow, `.github/workflows/release.yml`, from the tag. Before, they were built by hand from the mirror.
+- Every asset has a Sigstore signature beside it (`<asset>.sigstore.json`), made by that workflow with no long-lived key. Each archive also carries GitHub build provenance and an SPDX SBOM attestation.
+- Two builds of the same tag produce the same archives byte for byte, and the release fails if they do not. How to rebuild and compare, and what each check proves and does not prove, is in `docs/VERIFYING.md`.
+- `signing.json` says whether the binaries carry an Apple or Windows code signature. For this release they do not, so Gatekeeper and SmartScreen may warn on first run.
+- The npm package is now published by this repository's `publish-npm.yml` with `npm publish --provenance`, from a `cli-v*` tag, rather than from a laptop.
+
 ## [0.13.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.13.0) — 2026-12-22
 
 An account on the hosted service lives in one region, Europe or the United States, and the CLI can now be told which.

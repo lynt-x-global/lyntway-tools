@@ -48,10 +48,17 @@ jobs:
   plan:
     name: What is being released
     runs-on: ubuntu-latest
+    # The Apple signing secrets live in this environment, which only a v*
+    # tag may use and which needs no reviewer: the one approval a release
+    # needs is on "release", below. As repository secrets they would be
+    # readable by any workflow on any branch somebody with write access
+    # pushed. plan reads only whether they are set; build uses them.
+    environment: release-build
     outputs:
       version: ${{ steps.version.outputs.version }}
       runner: ${{ steps.signing.outputs.runner }}
       macos: ${{ steps.signing.outputs.macos }}
+      windows: ${{ steps.signing.outputs.windows }}
     steps:
       - name: A semantic-version tag, and nothing else
         id: version
@@ -98,7 +105,18 @@ jobs:
           HAS_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' }}
           HAS_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD != '' }}
           HAS_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY != '' }}
+          HAS_ES_USERNAME: ${{ secrets.ES_USERNAME != '' }}
+          HAS_ES_PASSWORD: ${{ secrets.ES_PASSWORD != '' }}
+          HAS_CREDENTIAL_ID: ${{ secrets.CREDENTIAL_ID != '' }}
+          HAS_ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET != '' }}
         run: |
+          if [ "$HAS_ES_USERNAME" = true ] && [ "$HAS_ES_PASSWORD" = true ] && [ "$HAS_CREDENTIAL_ID" = true ] && [ "$HAS_ES_TOTP_SECRET" = true ]; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            echo "Windows binaries will be signed with SSL.com eSigner"
+          else
+            echo "windows=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Windows code signing is not configured (ES_USERNAME, ES_PASSWORD, CREDENTIAL_ID, ES_TOTP_SECRET). The .exe files ship without Authenticode and signing.json says so."
+          fi
           if [ "$HAS_P12" = true ] && [ "$HAS_P12_PASSWORD" = true ] && [ "$HAS_IDENTITY" = true ]; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "runner=macos-latest" >> "$GITHUB_OUTPUT"
@@ -113,6 +131,7 @@ jobs:
     name: Build the archives
     needs: plan
     runs-on: ${{ needs.plan.outputs.runner }}
+    environment: release-build
     permissions:
       contents: read
     steps:
@@ -144,6 +163,7 @@ jobs:
           NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
         run: |
           set -euo pipefail
           kc="$RUNNER_TEMP/release.keychain-db"
@@ -153,11 +173,32 @@ jobs:
           security unlock-keychain -p "$kcpass" "$kc"
           printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
           security import "$RUNNER_TEMP/id.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          # Apple's Developer ID G2 intermediate, which a .p12 exported from
+          # Keychain does not carry and a runner may not have: without it the
+          # identity is "0 valid", exactly as on the founder's Mac on 24 Dec
+          # 2026. Kept in the repository exactly as Apple publishes it
+          # (DeveloperIDG2CA.cer from apple.com/certificateauthority) and
+          # pinned, not fetched, so a release depends on no download. It is a
+          # public CA certificate; importing it changes no trust setting, it
+          # only completes the chain to the Apple Root CA the system already
+          # trusts. Not .pem: .gitignore drops *.pem, which is how the first
+          # copy of this file never reached the repository.
+          g2=scripts/ci/apple-developer-id-g2.cer
+          want=f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
+          got=$(shasum -a 256 "$g2" | cut -d' ' -f1)
+          [ "$got" = "$want" ] || { echo "::error::$g2 is not the pinned Developer ID G2 certificate ($got)"; exit 1; }
+          security import "$g2" -k "$kc"
           rm -f "$RUNNER_TEMP/id.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
           # shellcheck disable=SC2046  # the existing search list, one keychain per word
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           echo "LYNTWAY_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          # The check the founder's Mac failed, made here before any build.
+          if ! security find-identity -v -p codesigning "$kc" | grep -qF "\"$IDENTITY\""; then
+            security find-identity -p codesigning "$kc"
+            echo "::error::the signing identity is not valid in the release keychain; see above"
+            exit 1
+          fi
           if [ -n "$NOTARY_KEY" ]; then
             printf '%s' "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
             xcrun notarytool store-credentials lyntway-release --key "$RUNNER_TEMP/notary.p8" \
@@ -170,56 +211,194 @@ jobs:
           fi
 
       # ── Optional: Windows code signing ────────────────────────────────
-      # Not wired, and said so rather than left silent. An Authenticode key
-      # must live in a hardware module, so signing means a vendor's cloud
-      # service and its tool, and that purchase has not been made. When it
-      # is: install the vendor's tool in this step and export
-      # LYNTWAY_WINDOWS_SIGN_CMD (a command that signs one file in place, with
-      # a timestamp) to GITHUB_ENV. build-tools-release.sh already uses it,
-      # and verify-signatures.sh refuses a signature with no timestamp.
-      - name: Windows signing
-        run: echo "::notice::Windows code signing is not configured. The .exe files ship without Authenticode and signing.json says so."
-
-      - name: Build
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          MACOS_SIGNING: ${{ needs.plan.outputs.macos }}
-          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
+      # SSL.com eSigner, through SSL.com's own CodeSignTool: the key lives in
+      # their HSM and never reaches this runner. The tool is fetched from
+      # ssl.com and must match a pinned SHA-256 before anything runs; its jar
+      # must then verify as signed by SSL Corp. 1.3.3 is what ssl.com served
+      # on 24 Dec 2026 (GitHub's newest was 1.3.2). That download address is
+      # not versioned, so when SSL.com ships a new one this step stops with
+      # the hash it got, and the pin is updated by a person who has read the
+      # new release, rather than by whatever the address serves that day.
+      #
+      # Each signed .exe is one eSigner signing, and the plan allows twenty
+      # a month: four binaries for two architectures is eight per release,
+      # so only the signed build below signs.
+      - name: Windows signing tool
+        if: needs.plan.outputs.windows == 'true'
         run: |
           set -euo pipefail
-          if [ "$MACOS_SIGNING" = true ]; then
-            export LYNTWAY_MACOS_IDENTITY="$IDENTITY"
-          else
-            # A decision recorded in signing.json, not an omission.
-            export LYNTWAY_ALLOW_UNSIGNED=1
+          java -version 2>&1 | head -1 || { echo "::error::no Java on this runner; CodeSignTool needs one"; exit 1; }
+          want=ecdb16fb60c9be1145f450924b8b1e615bee08ac45180d5f66b47712a223a6ec
+          dir="$RUNNER_TEMP/codesigntool"; mkdir -p "$dir"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$dir/cst.zip" https://www.ssl.com/download/codesigntool-for-linux-and-macos/
+          got=$(shasum -a 256 "$dir/cst.zip" | cut -d' ' -f1)
+          if [ "$got" != "$want" ]; then
+            echo "::error::ssl.com served a CodeSignTool with SHA-256 $got, not the pinned $want. Read SSL.com's release, then update the pin."
+            exit 1
           fi
-          scripts/build-tools-release.sh "$VERSION" . "$RUNNER_TEMP/dist"
-
-      - name: Signatures are what signing.json claims
-        if: needs.plan.outputs.macos == 'true'
-        run: scripts/verify-signatures.sh "$RUNNER_TEMP/dist"
-
-      # Reproducible is a claim, so it is tested on every release: a second
-      # build from a cold cache must produce the same bytes. Skipped when the
-      # macOS binaries were code-signed, because a signature carries its own
-      # timestamp and no two signings match — the unsigned build is what
-      # reproduces, and docs/VERIFYING.md says how to compare against it.
-      - name: A second build matches the first
-        if: needs.plan.outputs.macos != 'true'
+          unzip -q "$dir/cst.zip" -d "$dir"
+          jar="$dir/jar/code_sign_tool-1.3.3.jar"
+          # -strict turns every warning into a failure, and "jar verified,
+          # with signer errors." also begins "jar verified", so both the exit
+          # status and the exact line are required.
+          if ! out=$(jarsigner -verify -strict -verbose -certs "$jar" 2>&1) \
+             || ! printf '%s\n' "$out" | grep -qx 'jar verified.'; then
+            printf '%s\n' "$out" | grep -v '^ *sm ' | tail -25
+            echo "::error::CodeSignTool's jar does not verify"
+            exit 1
+          fi
+          printf '%s\n' "$out" | grep -q 'CN=SSL Corp, .*O=SSL Corp' || printf '%s\n' "$out" | grep -q 'O=SSL Corp.*CN=SSL Corp' \
+            || { echo "::error::CodeSignTool's jar is not signed by SSL Corp"; exit 1; }
+          echo "CodeSignTool 1.3.3: pinned hash matches, jar signed by SSL Corp"
+          # One file, in place. CodeSignTool reads conf/ from its own
+          # directory, so it runs there with absolute paths, and writes to a
+          # scratch directory rather than being asked to overwrite (it
+          # prompts). Its exit status is not relied on: the file must come
+          # back, and the checks after the build verify the signature and its
+          # timestamp independently.
+          cat > "$dir/sign-one.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          f="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+          out="$(mktemp -d)"
+          cd "$CODESIGNTOOL_DIR"
+          log=$(java -jar jar/code_sign_tool-1.3.3.jar sign \
+            -username="$ES_USERNAME" -password="$ES_PASSWORD" \
+            -credential_id="$CREDENTIAL_ID" -totp_secret="$ES_TOTP_SECRET" \
+            -program_name=Lyntway -input_file_path="$f" -output_dir_path="$out" 2>&1) || true
+          if [ ! -s "$out/$(basename "$f")" ]; then
+            printf '%s\n' "$log" >&2
+            echo "CodeSignTool returned no signed file for $(basename "$f")" >&2
+            exit 1
+          fi
+          mv "$out/$(basename "$f")" "$f"
+          rmdir "$out"
+          echo "    signed $(basename "$f")"
+          SH
+          chmod +x "$dir/sign-one.sh"
+          {
+            echo "CODESIGNTOOL_DIR=$dir"
+            echo "LYNTWAY_WINDOWS_SIGN_CMD=$dir/sign-one.sh"
+            echo "LYNTWAY_WINDOWS_AUTHORITY=LYNT-X GLOBAL TECH LIMITED (SSL.com eSigner)"
+          } >> "$GITHUB_ENV"
+      - name: A tool to check Authenticode signatures
+        if: needs.plan.outputs.windows == 'true'
+        run: |
+          if command -v brew > /dev/null; then brew install --quiet osslsigncode; else sudo apt-get install -y -qq osslsigncode; fi
+          osslsigncode --version | head -1
+      # Reproducible is a claim, so it is tested on every release, signed or
+      # not: two unsigned builds from separate cold caches must produce the
+      # same bytes. An OS signature embeds its own timestamp and never
+      # reproduces, so before 24 Dec 2026 a signed release skipped this
+      # check altogether — the first release with a Developer ID would have
+      # been the first one nobody had shown could be rebuilt.
+      - name: Build, unsigned
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          GOCACHE="$RUNNER_TEMP/gocache-2" LYNTWAY_ALLOW_UNSIGNED=1 \
+          # The signing command is in the job's environment for the signed
+          # build below; it must not sign here, or every release would spend
+          # twice its signings and this would not be the unsigned reference.
+          env -u LYNTWAY_WINDOWS_SIGN_CMD GOCACHE="$RUNNER_TEMP/gocache-1" LYNTWAY_ALLOW_UNSIGNED=1 \
+            scripts/build-tools-release.sh "$VERSION" . "$RUNNER_TEMP/dist-unsigned"
+      - name: A second build matches the first
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          env -u LYNTWAY_WINDOWS_SIGN_CMD GOCACHE="$RUNNER_TEMP/gocache-2" LYNTWAY_ALLOW_UNSIGNED=1 \
             scripts/build-tools-release.sh "$VERSION" . "$RUNNER_TEMP/dist-2" > /dev/null
-          if ! diff "$RUNNER_TEMP/dist/SHA256SUMS" "$RUNNER_TEMP/dist-2/SHA256SUMS"; then
+          if ! diff "$RUNNER_TEMP/dist-unsigned/SHA256SUMS" "$RUNNER_TEMP/dist-2/SHA256SUMS"; then
             echo "::error::two builds of $GITHUB_SHA produced different archives. Nothing is published from a build that cannot be reproduced."
             exit 1
           fi
-          cmp "$RUNNER_TEMP/dist/lyntway_${VERSION}.spdx.json" "$RUNNER_TEMP/dist-2/lyntway_${VERSION}.spdx.json"
+          cmp "$RUNNER_TEMP/dist-unsigned/lyntway_${VERSION}.spdx.json" "$RUNNER_TEMP/dist-2/lyntway_${VERSION}.spdx.json"
           echo "two builds from separate caches match byte for byte"
           rm -rf "$RUNNER_TEMP/dist-2" "$RUNNER_TEMP/gocache-2"
-
+      # The signed build is a third build. Only its macOS archives may differ
+      # from the unsigned one; every other archive must be the same bytes, or the signed release is not the program shown above to
+      # reproduce. The macOS binaries themselves are compared after their
+      # signature is removed (docs/VERIFYING.md, "When the binaries are
+      # code-signed"), here in the step that follows the signature check.
+      - name: Build, signed
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          MACOS_SIGNING: ${{ needs.plan.outputs.macos }}
+          WINDOWS_SIGNING: ${{ needs.plan.outputs.windows }}
+          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          CREDENTIAL_ID: ${{ secrets.CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ "$MACOS_SIGNING" != true ] && [ "$WINDOWS_SIGNING" != true ]; then
+            # A decision recorded in signing.json, not an omission.
+            mv "$RUNNER_TEMP/dist-unsigned" "$RUNNER_TEMP/dist"
+            exit 0
+          fi
+          signed='_nothing_'
+          if [ "$MACOS_SIGNING" = true ]; then export LYNTWAY_MACOS_IDENTITY="$IDENTITY"; signed='_darwin_'; fi
+          if [ "$WINDOWS_SIGNING" = true ]; then signed="$signed|_windows_"; else unset LYNTWAY_WINDOWS_SIGN_CMD; fi
+          [ "$MACOS_SIGNING" = true ] || export LYNTWAY_ALLOW_UNSIGNED=1
+          GOCACHE="$RUNNER_TEMP/gocache-1" scripts/build-tools-release.sh "$VERSION" . "$RUNNER_TEMP/dist"
+          u="$RUNNER_TEMP/dist-unsigned"; d="$RUNNER_TEMP/dist"
+          if ! diff <(grep -Ev "$signed" "$u/SHA256SUMS") <(grep -Ev "$signed" "$d/SHA256SUMS"); then
+            echo "::error::an archive the signed build did not sign differs from the unsigned build's"
+            exit 1
+          fi
+          # Not the SBOM: it records each archive's digest, so it names the
+          # signed macOS archives and differs for that reason alone. Its
+          # reproducibility was shown on the two unsigned builds above.
+          echo "signed build: only the signed platforms' archives differ from the reproducible one"
+      - name: Signatures are what signing.json claims
+        if: needs.plan.outputs.macos == 'true' || needs.plan.outputs.windows == 'true'
+        env:
+          LYNTWAY_VERIFY_STRICT: '1'
+        run: scripts/verify-signatures.sh "$RUNNER_TEMP/dist"
+      - name: Under the signature, the same Windows code
+        if: needs.plan.outputs.windows == 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            a="lyntway_${VERSION}_windows_${arch}.zip"
+            mkdir -p "$RUNNER_TEMP/wcmp/s-$arch" "$RUNNER_TEMP/wcmp/u-$arch"
+            unzip -q "$RUNNER_TEMP/dist/$a" -d "$RUNNER_TEMP/wcmp/s-$arch"
+            unzip -q "$RUNNER_TEMP/dist-unsigned/$a" -d "$RUNNER_TEMP/wcmp/u-$arch"
+            for exe in "$RUNNER_TEMP/wcmp/s-$arch"/*.exe; do
+              name=$(basename "$exe")
+              if ! go run scripts/releasetool.go pecmp "$exe" "$RUNNER_TEMP/wcmp/u-$arch/$name"; then
+                echo "::error::windows/$arch $name is not the reproducible build's code under its signature"
+                exit 1
+              fi
+              echo "windows/$arch $name: same code as the reproducible build"
+            done
+          done
+          rm -rf "$RUNNER_TEMP/wcmp"
+      - name: Under the signature, the same macOS code
+        if: needs.plan.outputs.macos == 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in arm64 amd64; do
+            a="lyntway_${VERSION}_darwin_${arch}.tar.gz"
+            mkdir -p "$RUNNER_TEMP/cmp/s-$arch" "$RUNNER_TEMP/cmp/u-$arch"
+            tar -xzf "$RUNNER_TEMP/dist/$a" -C "$RUNNER_TEMP/cmp/s-$arch"
+            tar -xzf "$RUNNER_TEMP/dist-unsigned/$a" -C "$RUNNER_TEMP/cmp/u-$arch"
+            for bin in "$RUNNER_TEMP/cmp/s-$arch"/*; do
+              name=$(basename "$bin")
+              if ! go run scripts/releasetool.go machocmp "$bin" "$RUNNER_TEMP/cmp/u-$arch/$name"; then
+                echo "::error::darwin/$arch $name is not the reproducible build's code under its signature"
+                exit 1
+              fi
+              echo "darwin/$arch $name: same code as the reproducible build"
+            done
+          done
+          rm -rf "$RUNNER_TEMP/cmp"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-dist

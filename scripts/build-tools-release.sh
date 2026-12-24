@@ -214,12 +214,23 @@ build() {
     rm -f "$notz"
     ( cd "$stage" && zip -q -X "$notz" $members )
     echo "  notarising $goos/$goarch (this waits on Apple)"
-    if [ -n "$NOTARY_KEYCHAIN" ]; then
-      xcrun notarytool submit "$notz" --keychain-profile "$NOTARY_PROFILE" \
-        --keychain "$NOTARY_KEYCHAIN" --wait
-    else
-      xcrun notarytool submit "$notz" --keychain-profile "$NOTARY_PROFILE" --wait
+    local kcargs=()
+    [ -n "$NOTARY_KEYCHAIN" ] && kcargs=(--keychain "$NOTARY_KEYCHAIN")
+    # Apple's verdict is read rather than the exit status: whether notarytool
+    # exits non-zero for a submission Apple judged Invalid has not been
+    # established here, and signing.json must not say "notarized" on the
+    # strength of a tool that may have returned 0 on a refusal.
+    local verdict status id
+    verdict=$(xcrun notarytool submit "$notz" --keychain-profile "$NOTARY_PROFILE" \
+      ${kcargs[@]+"${kcargs[@]}"} --wait --output-format json)
+    status=$(printf '%s' "$verdict" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+    id=$(printf '%s' "$verdict" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
+    if [ "$status" != "Accepted" ]; then
+      echo "notarisation of $goos/$goarch was not accepted: status '$status' (submission $id)" >&2
+      [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" ${kcargs[@]+"${kcargs[@]}"} >&2 || true
+      exit 1
     fi
+    echo "  notarised $goos/$goarch: Accepted (submission $id)"
     rm -f "$notz"
     notarized=1
   fi
@@ -277,7 +288,7 @@ cat > signing.json <<JSON
     "notarized": $( [ "$notarized" = 1 ] && echo true || echo false )
   },
   "windows": {
-    "authority": $( [ "$windows_signed" = 1 ] && printf '"%s"' "signed by LYNTWAY_WINDOWS_SIGN_CMD" || echo null )
+    "authority": $( [ "$windows_signed" = 1 ] && printf '"%s"' "${LYNTWAY_WINDOWS_AUTHORITY:-signed by LYNTWAY_WINDOWS_SIGN_CMD}" || echo null )
   }
 }
 JSON

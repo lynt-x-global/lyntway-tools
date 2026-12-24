@@ -126,9 +126,40 @@ binary, and an untracked file in the tree would mark the build as modified.
 Windows Authenticode signature. Until then they do not, and macOS Gatekeeper
 or Windows SmartScreen may warn on first run. Once they do, the rebuild check
 changes: an OS signature embeds its own timestamp, so a signed binary never
-matches a rebuild byte for byte. Compare the unsigned build's code instead
-(for macOS, `codesign --remove-signature` on a copy, then `cmp`), and check
-the OS signature with `codesign -dv` or `Get-AuthenticodeSignature`.
+matches a rebuild byte for byte. On a signed release only the macOS archives
+differ: every Linux and Windows line of your rebuild's `SHA256SUMS` still
+matches, and the release workflow refuses to publish if one does not.
+
+For a macOS binary, compare what runs instead. `releasetool machocmp` checks
+that a signed binary is your unsigned rebuild underneath: every load command,
+and every byte of code and data up to where the signature begins.
+`codesign --remove-signature` followed by `cmp` cannot show this, because
+removing a signature leaves the signer's sizes in the header, so a binary and
+the same binary re-signed still differ by a few bytes.
+
+```bash
+mkdir -p /tmp/pub && tar -xzf "lyntway_${V}_darwin_arm64.tar.gz" -C /tmp/pub
+mkdir -p /tmp/mine && tar -xzf "/tmp/rebuild/lyntway_${V}_darwin_arm64.tar.gz" -C /tmp/mine
+go run scripts/releasetool.go machocmp /tmp/pub/lyntway /tmp/mine/lyntway && echo "same code"
+codesign -dv --verbose=2 /tmp/pub/lyntway     # who signed it
+```
+
+The release workflow runs this on every macOS binary before it publishes.
+
+A Windows signature is appended to the end of the `.exe`, and signing
+changes two header fields that say where it is and the file's checksum.
+`releasetool pecmp` checks that a signed `.exe` is your unsigned rebuild
+with exactly that added, and nothing else changed:
+
+```bash
+unzip -q "lyntway_${V}_windows_amd64.zip" -d /tmp/pubw
+unzip -q "/tmp/rebuild/lyntway_${V}_windows_amd64.zip" -d /tmp/minew
+go run scripts/releasetool.go pecmp /tmp/pubw/lyntway.exe /tmp/minew/lyntway.exe && echo "same code"
+```
+
+The workflow runs this on every Windows binary too. On Windows itself,
+`Get-AuthenticodeSignature lyntway.exe` shows who signed it and whether the
+signature carries a timestamp; on macOS or Linux, `osslsigncode verify`.
 
 ## What these checks do not tell you
 

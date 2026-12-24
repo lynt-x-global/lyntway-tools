@@ -24,6 +24,8 @@
 //	go run scripts/releasetool.go tar  <out.tar.gz> <unix-mtime> <dir> <member>...
 //	go run scripts/releasetool.go zip  <out.zip>    <unix-mtime> <dir> <member>...
 //	go run scripts/releasetool.go sbom <out.spdx.json> <version> <unix-mtime> <dist-dir>
+//	go run scripts/releasetool.go machocmp <signed> <unsigned>
+//	go run scripts/releasetool.go pecmp <signed> <unsigned>
 package main
 
 import (
@@ -34,6 +36,8 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"debug/macho"
+	bin "encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -75,6 +79,16 @@ func main() {
 		if mtime, err = parseEpoch(os.Args[4]); err == nil {
 			err = writeSBOM(os.Args[2], os.Args[3], mtime, os.Args[5])
 		}
+	case "machocmp":
+		if len(os.Args) != 4 {
+			usage()
+		}
+		err = machoSameCode(os.Args[2], os.Args[3])
+	case "pecmp":
+		if len(os.Args) != 4 {
+			usage()
+		}
+		err = peSameCode(os.Args[2], os.Args[3])
 	default:
 		usage()
 	}
@@ -88,7 +102,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   releasetool tar  <out.tar.gz> <unix-mtime> <dir> <member>...
   releasetool zip  <out.zip>    <unix-mtime> <dir> <member>...
-  releasetool sbom <out.spdx.json> <version> <unix-mtime> <dist-dir>`)
+  releasetool sbom <out.spdx.json> <version> <unix-mtime> <dist-dir>
+  releasetool machocmp <signed> <unsigned>
+  releasetool pecmp <signed> <unsigned>`)
 	os.Exit(2)
 }
 
@@ -513,4 +529,204 @@ func buildSettings(info *debug.BuildInfo) string {
 		}
 	}
 	return "built with " + info.GoVersion + ", " + strings.Join(parts, " ")
+}
+
+// machoSameCode reports whether two Mach-O files are the same program once
+// their code signatures are set aside.
+//
+// A signed macOS binary never matches a rebuild, so the release proves the
+// signed one is the reproducible one underneath. `codesign
+// --remove-signature` and cmp cannot do it: removal leaves __LINKEDIT's
+// recorded size as the signer set it, so a binary and the same binary
+// re-signed still differ by three bytes once both are stripped. Signing
+// changes exactly three things: the signature at the end of __LINKEDIT,
+// __LINKEDIT's sizes, and LC_CODE_SIGNATURE's size. So every load command
+// is compared byte for byte except those two, which are compared with their
+// sizes set aside; every byte after the load commands is compared up to the
+// signature's offset; and that offset must agree. Nothing that runs is
+// outside the comparison.
+//
+// Go's linker signs a darwin/arm64 binary ad hoc and leaves darwin/amd64
+// unsigned, so on amd64 signing adds LC_CODE_SIGNATURE rather than
+// replacing it: the one difference allowed then is that command, written
+// into the zero padding after the others, and the signature appended at the
+// end of the file.
+func machoSameCode(signed, unsigned string) error {
+	a, err := macho.Open(signed)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	b, err := macho.Open(unsigned)
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	const lcCodeSignature = 0x1d
+	isSig := func(f *macho.File, l macho.Load) bool {
+		r := l.Raw()
+		return len(r) >= 16 && f.ByteOrder.Uint32(r[0:4]) == lcCodeSignature
+	}
+	loadsA := a.Loads
+	added := false
+	if len(a.Loads) == len(b.Loads)+1 && isSig(a, a.Loads[len(a.Loads)-1]) {
+		loadsA, added = a.Loads[:len(b.Loads)], true
+	}
+	ha := a.FileHeader
+	if added {
+		ha.Ncmd--
+		ha.Cmdsz -= uint32(len(a.Loads[len(a.Loads)-1].Raw()))
+	}
+	if ha != b.FileHeader {
+		return fmt.Errorf("the Mach-O headers differ")
+	}
+	if len(loadsA) != len(b.Loads) {
+		return fmt.Errorf("%d load commands against %d", len(a.Loads), len(b.Loads))
+	}
+	sigA, sigB := uint64(0), uint64(0)
+	if added {
+		r := a.Loads[len(a.Loads)-1].Raw()
+		sigA = uint64(a.ByteOrder.Uint32(r[8:12]))
+	}
+	for i := range loadsA {
+		x, y := a.Loads[i].Raw(), b.Loads[i].Raw()
+		sx, okx := a.Loads[i].(*macho.Segment)
+		sy, oky := b.Loads[i].(*macho.Segment)
+		switch {
+		case okx && oky && sx.Name == "__LINKEDIT" && sy.Name == "__LINKEDIT":
+			if sx.Addr != sy.Addr || sx.Offset != sy.Offset || sx.Maxprot != sy.Maxprot || sx.Prot != sy.Prot || sx.Nsect != sy.Nsect || sx.Flag != sy.Flag {
+				return fmt.Errorf("__LINKEDIT is placed differently")
+			}
+		case len(x) >= 16 && len(y) >= 16 && a.ByteOrder.Uint32(x[0:4]) == lcCodeSignature && b.ByteOrder.Uint32(y[0:4]) == lcCodeSignature:
+			sigA, sigB = uint64(a.ByteOrder.Uint32(x[8:12])), uint64(b.ByteOrder.Uint32(y[8:12]))
+		default:
+			if !bytes.Equal(x, y) {
+				return fmt.Errorf("load command %d differs", i)
+			}
+		}
+	}
+	fa, err := os.ReadFile(signed)
+	if err != nil {
+		return err
+	}
+	fb, err := os.ReadFile(unsigned)
+	if err != nil {
+		return err
+	}
+	if sigA == 0 {
+		return fmt.Errorf("%s carries no code signature", signed)
+	}
+	// Where the unsigned file's own content ends: its signature, or, with
+	// none, its end.
+	endB := sigB
+	if added {
+		endB = uint64(len(fb))
+	}
+	if endB == 0 || (!added && sigA != sigB) {
+		return fmt.Errorf("the code signatures start at %#x and %#x; they must start at the same place", sigA, sigB)
+	}
+	// Past the 64-bit header (32 bytes) and the signed file's load commands.
+	start := uint64(32) + uint64(a.Cmdsz)
+	if sigA > uint64(len(fa)) || endB > sigA || start > endB {
+		return fmt.Errorf("the code signature offset %#x does not fit the files", sigA)
+	}
+	if added {
+		// The added command took zero padding in the unsigned file, and the
+		// signature may sit past zero padding that aligns it.
+		if !allZero(fb[32+uint64(b.Cmdsz):start]) || !allZero(fa[endB:sigA]) {
+			return fmt.Errorf("the signature was not added into padding")
+		}
+	}
+	if !bytes.Equal(fa[start:endB], fb[start:endB]) {
+		return fmt.Errorf("the code differs")
+	}
+	return nil
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// peSameCode reports whether a signed Windows executable is the unsigned one
+// with an Authenticode signature added and nothing else changed.
+//
+// Signing a PE file changes exactly three things: the optional header's
+// CheckSum, the Certificate Table entry in its data directories (which says
+// where the signature is), and the signature itself, appended at the end of
+// the file after zero padding to an eight-byte boundary. So the signed file
+// must be the unsigned one byte for byte, those twelve header bytes aside,
+// up to the unsigned file's end; the padding must be zero; and the
+// Certificate Table must point past it. An unsigned file that already
+// carried a signature is refused rather than compared, because then there
+// is no "original end" to compare to.
+func peSameCode(signed, unsigned string) error {
+	s, err := os.ReadFile(signed)
+	if err != nil {
+		return err
+	}
+	u, err := os.ReadFile(unsigned)
+	if err != nil {
+		return err
+	}
+	ck, dir, err := peFields(u)
+	if err != nil {
+		return fmt.Errorf("%s: %w", unsigned, err)
+	}
+	if bin.LittleEndian.Uint64(u[dir:dir+8]) != 0 {
+		return fmt.Errorf("%s already carries a certificate table", unsigned)
+	}
+	ck2, dir2, err := peFields(s)
+	if err != nil {
+		return fmt.Errorf("%s: %w", signed, err)
+	}
+	if ck2 != ck || dir2 != dir {
+		return fmt.Errorf("the PE headers are laid out differently")
+	}
+	off := uint64(bin.LittleEndian.Uint32(s[dir : dir+4]))
+	size := uint64(bin.LittleEndian.Uint32(s[dir+4 : dir+8]))
+	if size == 0 {
+		return fmt.Errorf("%s carries no Authenticode signature", signed)
+	}
+	if off < uint64(len(u)) || off-uint64(len(u)) >= 8 || off+size != uint64(len(s)) {
+		return fmt.Errorf("the signature is not appended at the unsigned file's end (at %#x, %d bytes, file %d, original %d)", off, size, len(s), len(u))
+	}
+	if !allZero(s[len(u):off]) {
+		return fmt.Errorf("the padding before the signature is not zero")
+	}
+	for i := range u {
+		if (i >= ck && i < ck+4) || (i >= dir && i < dir+8) {
+			continue
+		}
+		if s[i] != u[i] {
+			return fmt.Errorf("the code differs at byte %#x", i)
+		}
+	}
+	return nil
+}
+
+// peFields finds the CheckSum and the Certificate Table directory entry in
+// a PE32+ file, the only kind Go builds for windows/amd64 and arm64.
+func peFields(b []byte) (checksum, certDir int, err error) {
+	if len(b) < 0x40 || b[0] != 'M' || b[1] != 'Z' {
+		return 0, 0, fmt.Errorf("not a PE file")
+	}
+	pe := int(bin.LittleEndian.Uint32(b[0x3c:0x40]))
+	opt := pe + 4 + 20
+	if pe < 0 || len(b) < opt+152 || string(b[pe:pe+4]) != "PE\x00\x00" {
+		return 0, 0, fmt.Errorf("no PE header")
+	}
+	if bin.LittleEndian.Uint16(b[opt:opt+2]) != 0x20b {
+		return 0, 0, fmt.Errorf("not PE32+")
+	}
+	if bin.LittleEndian.Uint32(b[opt+108:opt+112]) < 5 {
+		return 0, 0, fmt.Errorf("no certificate table directory")
+	}
+	// CheckSum at 64; data directories from 112, eight bytes each, the
+	// Certificate Table the fifth.
+	return opt + 64, opt + 112 + 4*8, nil
 }

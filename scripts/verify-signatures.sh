@@ -234,6 +234,13 @@ fi
 if [ "$unchecked" -gt 0 ]; then
   amber "nothing failed, and $unchecked thing(s) could not be checked from this machine."
   amber "that is not the same as a clean result, and it is not reported as one."
+  # The release workflow sets this: there, a signature it could not check
+  # is one it must not publish, because the release notes and signing.json
+  # will be read as saying it was checked.
+  if [ "${LYNTWAY_VERIFY_STRICT:-0}" = 1 ]; then
+    red "LYNTWAY_VERIFY_STRICT is set, so an unchecked signature fails the run."
+    exit 1
+  fi
   exit 0
 fi
 green "everything this machine can check, checked."

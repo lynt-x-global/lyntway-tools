@@ -83,7 +83,16 @@ check_macos_bin() {
   checked=$((checked + 1))
   if codesign --verify --strict "$bin" >/dev/null 2>&1; then
     local authority
-    authority=$(codesign -dv "$bin" 2>&1 | awk -F'=' '/^Authority=/ { print $2; exit }')
+    # -dvv, not -dv: codesign prints Authority= lines only from verbosity 2.
+    # With -dv every Developer ID binary read as ad-hoc, which went unseen
+    # until the first signed run (v0.14.1-rc.5) failed all eight of them
+    # while Gatekeeper, three lines later, accepted every one.
+    # And read into a variable before awk: awk leaves at the first match,
+    # codesign takes SIGPIPE on the lines after it, and under pipefail that
+    # ends the whole check (exit 141) — a trap -dv hid by never matching.
+    local cs
+    cs=$(codesign -dvv "$bin" 2>&1 || true)
+    authority=$(awk -F'=' '/^Authority=/ { print $2; exit }' <<< "$cs")
     case "$authority" in
       "")
         # An ad-hoc signature is what the Go linker leaves on every

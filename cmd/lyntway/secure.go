@@ -215,11 +215,18 @@ func (editorInstaller) Editors() []string {
 	// design — so the first version of this reported "no editor here"
 	// on a machine with Claude Code on it, and offered to protect
 	// nothing.
-	if p := claudeHooksFile(); p != "" && isDir(filepath.Dir(p)) {
-		out = append(out, "Claude Code")
-	}
-	if p := cursorHooksFile(); p != "" && isDir(filepath.Dir(p)) {
-		out = append(out, "Cursor")
+	for _, h := range promptHooks {
+		// Not an editor whose hook runs only after a step taken inside
+		// it — Codex's /hooks trust review. secure promises the next
+		// prompt carrying a key is refused, and for that editor writing
+		// the file does not make it so; `hook install --codex` says what
+		// is left to do.
+		if h.Unseen != "" {
+			continue
+		}
+		if p := h.file(); p != "" && isDir(filepath.Dir(p)) {
+			out = append(out, h.Name)
+		}
 	}
 	return out
 }
@@ -231,12 +238,16 @@ func isDir(path string) bool {
 
 func (editorInstaller) HookInto(editor string) error {
 	var args []string
-	switch editor {
-	case "Claude Code":
+	for _, h := range promptHooks {
+		if h.Name != editor {
+			continue
+		}
 		args = []string{"--yes"}
-	case "Cursor":
-		args = []string{"--cursor", "--yes"}
-	default:
+		if h.Flag != "" {
+			args = append([]string{"--" + h.Flag}, args...)
+		}
+	}
+	if args == nil {
 		return fmt.Errorf("no hook is known for %s", editor)
 	}
 

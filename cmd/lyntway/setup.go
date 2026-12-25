@@ -690,13 +690,19 @@ func mcpClientName(targetName string) string {
 
 // readMCPServerNames reads the server names from an MCP config file.
 func readMCPServerNames(path string) []string {
-	srvs, err := mcpServers(path)
+	entries, err := mcpServerEntries(path)
 	if err != nil {
 		return nil
 	}
-	names := make([]string, 0, len(srvs))
-	for name := range srvs {
-		names = append(names, name)
+	// Claude Code's per-project servers count once by name: the device
+	// report names a server, not every directory it was added in.
+	seen := map[string]bool{}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !seen[e.Name] {
+			seen[e.Name] = true
+			names = append(names, e.Name)
+		}
 	}
 	return names
 }

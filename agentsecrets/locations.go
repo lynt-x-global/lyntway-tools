@@ -43,6 +43,11 @@ func (h Host) appSupport(parts ...string) string {
 	}
 }
 
+// vscodeBuilds are the editors built from VS Code that keep a user
+// directory of their own under the platform's application-support path,
+// named as that directory is.
+var vscodeBuilds = []string{"Code", "Code - Insiders", "Cursor", "Windsurf", "VSCodium"}
+
 // Sources lists every place a coding agent is known to leave something a
 // credential can be in.
 //
@@ -75,6 +80,13 @@ func Sources(h Host) []Source {
 			return
 		}
 		out = append(out, Source{Tool: tool, Kind: kind, Format: format, Path: path, Dir: dir, Why: why})
+	}
+	// only is add for a directory narrowed to some of its files.
+	only := func(tool string, kind Kind, format Format, why, path string, include ...string) {
+		if path == "" {
+			return
+		}
+		out = append(out, Source{Tool: tool, Kind: kind, Format: format, Path: path, Dir: true, Why: why, Include: include})
 	}
 
 	// ---- Claude Code -------------------------------------------------
@@ -111,6 +123,19 @@ func Sources(h Host) []Source {
 		h.join(".claude", "settings.json"))
 
 	// ---- Codex -------------------------------------------------------
+	//
+	// The transcripts are rollout files, one per session, filed by date:
+	// sessions/2026/12/25/rollout-<time>-<id>.jsonl. Until December 2026
+	// this table had Codex's prompt history and config and not these, so a
+	// key a tool printed back into a Codex session — the commonest way one
+	// gets there — was never looked at. archived_sessions is where Codex moves a session it archives,
+	// in the same format.
+	only("Codex", KindTranscript, FormatJSONL,
+		"every session's messages and tool output, one rollout file per session",
+		h.join(".codex", "sessions"), "rollout-*.jsonl")
+	only("Codex", KindTranscript, FormatJSONL,
+		"sessions Codex has archived, in the same form",
+		h.join(".codex", "archived_sessions"), "rollout-*.jsonl")
 	add("Codex", KindPrompts, FormatJSONL, false,
 		"what you typed",
 		h.join(".codex", "history.jsonl"))
@@ -164,6 +189,61 @@ func Sources(h Host) []Source {
 	add("Continue", KindConfig, FormatJSON, false,
 		"configuration, including model credentials",
 		h.join(".continue", "config.json"))
+	// config.yaml replaced config.json in 2025 and holds the same
+	// apiKey fields; sessions is one JSON file per conversation.
+	add("Continue", KindConfig, FormatText, false,
+		"configuration, including model credentials",
+		h.join(".continue", "config.yaml"))
+	add("Continue", KindTranscript, FormatJSON, true,
+		"every conversation, one file per session",
+		h.join(".continue", "sessions"))
+
+	// ---- Cline and Roo Code inside an editor -------------------------
+	//
+	// ~/.cline/data above is the Cline CLI. The extension, which is how
+	// most people run it, keeps each task's full conversation — the API
+	// history and the messages shown — in the editor's globalStorage
+	// under its extension id, and Roo Code, a fork, does the same under
+	// its own. The extension runs in any VS Code build, so every build
+	// that has its own user directory is looked in; a build that is not
+	// installed has no directory and costs one stat.
+	for _, editor := range vscodeBuilds {
+		gs := func(parts ...string) string {
+			return h.appSupport(append([]string{editor, "User", "globalStorage"}, parts...)...)
+		}
+		add("Cline", KindTranscript, FormatJSON, true,
+			"each task's conversation and tool output, as the "+editor+" extension keeps it",
+			gs("saoudrizwan.claude-dev", "tasks"))
+		add("Roo Code", KindTranscript, FormatJSON, true,
+			"each task's conversation and tool output, as the "+editor+" extension keeps it",
+			gs("rooveterinaryinc.roo-cline", "tasks"))
+	}
+
+	// ---- opencode ----------------------------------------------------
+	//
+	// opencode follows XDG on every platform, macOS included, so its
+	// data is under ~/.local/share and not Application Support. storage
+	// holds sessions, messages and message parts as separate JSON files.
+	add("opencode", KindTranscript, FormatJSON, true,
+		"sessions, messages and tool output, one JSON file each",
+		h.join(".local", "share", "opencode", "storage"))
+
+	// ---- GitHub Copilot in VS Code -----------------------------------
+	//
+	// Copilot Chat writes each conversation to the workspace's storage
+	// directory, which also holds a database and extension state for
+	// every folder ever opened; only chatSessions is the chat. A chat
+	// opened with no folder goes to globalStorage instead.
+	for _, editor := range []string{"Code", "Code - Insiders"} {
+		only("GitHub Copilot", KindTranscript, FormatJSON,
+			"a Copilot Chat conversation, one file per session, per workspace",
+			h.appSupport(editor, "User", "workspaceStorage"),
+			"*/chatSessions/*.json", "*/chatSessions/*.jsonl")
+		only("GitHub Copilot", KindTranscript, FormatJSON,
+			"a Copilot Chat conversation held outside any workspace",
+			h.appSupport(editor, "User", "globalStorage", "emptyWindowChatSessions"),
+			"*.json", "*.jsonl")
+	}
 
 	return out
 }

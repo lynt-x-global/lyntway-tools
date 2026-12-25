@@ -68,9 +68,32 @@ func exists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// claudeCodeConfig is where Claude Code keeps its MCP servers.
-// Same mcpServers structure as Claude Desktop, single location on all platforms.
+// claudeCodeConfig is where Claude Code keeps its MCP servers: ~/.claude.json,
+// a file in the home directory itself and not under ~/.claude/.
+//
+// This returned ~/.claude/settings.json until December 2026. Claude Code
+// reads hooks and permissions from that file and servers from this one, so
+// on a machine with five servers configured `init` said "nothing to route"
+// and `status` said "0 of 0 tools routed" — a clean bill for a tool none of
+// whose servers were governed. The inventory in agent_mcp.go had always
+// read the right file; the two disagreed and nothing compared them.
+//
+// ~/.claude.json holds servers in two places: "mcpServers" at the top for
+// the user's own, and "projects"."<path>"."mcpServers" for servers added
+// with `claude mcp add` inside one project. Both are read and both are
+// wrapped; see mcpServerGroups. A project's checked-in .mcp.json is read
+// and never written; see claudeProjectMCPFiles.
 func claudeCodeConfig() string {
+	h := home()
+	if h == "" {
+		return ""
+	}
+	return filepath.Join(h, ".claude.json")
+}
+
+// legacyClaudeCodeSettings is the file claudeCodeConfig used to name. Only
+// undo reads it, to take back anything an older `init` wrapped there.
+func legacyClaudeCodeSettings() string {
 	h := home()
 	if h == "" {
 		return ""
@@ -230,7 +253,7 @@ func scan() []target {
 		Found: exists(cd),
 	})
 
-	// Claude Code, same MCP structure in a different file.
+	// Claude Code, the same server shape as Desktop in a different file.
 	cc := claudeCodeConfig()
 	found = append(found, target{
 		Name:  "Claude Code",

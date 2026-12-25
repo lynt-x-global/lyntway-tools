@@ -342,3 +342,50 @@ func TestUndoRemovesBothBlocksAndKeepsEverythingElse(t *testing.T) {
 		t.Errorf("the person's own lines were discarded:\n%s", got)
 	}
 }
+
+// status reads the block back, and says so when the block is there but
+// every function in it is falling through to the bare tool.
+func TestStatusSaysWhetherTheGuardFunctionsAreInEffect(t *testing.T) {
+	dir := t.TempDir()
+	profile := filepath.Join(dir, ".zshrc")
+	onPath := func(string) (string, error) { return "/usr/local/bin/lyntway", nil }
+	offPath := func(string) (string, error) { return "", exec.ErrNotFound }
+
+	if got := guardAliasStatusLine(profile, onPath); !strings.Contains(got, "not installed") || !strings.HasPrefix(got, "  ·") {
+		t.Errorf("no profile at all: %q", got)
+	}
+	if err := os.WriteFile(profile, []byte("export PATH=$PATH:/opt/bin\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := guardAliasStatusLine(profile, onPath); !strings.Contains(got, "not installed") {
+		t.Errorf("a profile without the block: %q", got)
+	}
+
+	for _, shell := range []string{"zsh", "fish", "powershell"} {
+		block := guardAliasBlock(shell, []string{"claude", "codex"})
+		if err := os.WriteFile(profile, []byte("export A=1\n\n"+block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := guardAliasStatusLine(profile, onPath)
+		if !strings.HasPrefix(got, "  ✓") || !strings.Contains(got, "claude, codex") {
+			t.Errorf("%s: an installed block reads %q", shell, got)
+		}
+		// The functions fall through when lyntway is not on PATH, and that
+		// must never read as installed.
+		got = guardAliasStatusLine(profile, offPath)
+		if !strings.HasPrefix(got, "  ✗") || !strings.Contains(got, "ungoverned") {
+			t.Errorf("%s: a block whose functions all fall through reads %q", shell, got)
+		}
+	}
+
+	half := strings.Split(guardAliasBlock("zsh", []string{"claude"}), guardAliasClose)[0]
+	if err := os.WriteFile(profile, []byte(half), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := guardAliasStatusLine(profile, onPath); !strings.HasPrefix(got, "  ✗") {
+		t.Errorf("a block with no closing marker reads %q", got)
+	}
+	if got := guardAliasStatusLine("", onPath); strings.HasPrefix(got, "  ✓") {
+		t.Errorf("a shell guard cannot edit reads %q", got)
+	}
+}

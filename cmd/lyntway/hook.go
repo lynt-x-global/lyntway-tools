@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,9 +23,11 @@ import (
 // rules run over it, and the process exits. Nothing else this repository
 // does could honestly say "it was not sent"; this can.
 //
-// Claude Code calls it UserPromptSubmit and takes exit status 2 as "block
-// and discard the prompt", with stderr as the reason shown. Cursor calls
-// it beforeSubmitPrompt and reads a JSON answer from stdout instead; its
+// Each editor names the event differently, keeps it in a different file,
+// and wants the refusal given differently — see promptHooks. Claude Code
+// calls it UserPromptSubmit and takes exit status 2 as "block and discard
+// the prompt", with stderr as the reason shown. Cursor calls it
+// beforeSubmitPrompt and reads a JSON answer from stdout instead; its
 // documentation does not promise that an exit status blocks that event,
 // so the JSON form is used for it and nothing is assumed.
 
@@ -50,22 +53,163 @@ func hook(args []string) error {
 }
 
 func hookUsage() {
+	var flags, files []string
+	for _, h := range promptHooks {
+		if h.Flag != "" {
+			flags = append(flags, "--"+h.Flag)
+		}
+		files = append(files, fmt.Sprintf("      %-14s %s\n", h.Name, h.Where))
+	}
+	choice := "[" + strings.Join(flags, "|") + "]"
 	fmt.Fprint(os.Stderr, "lyntway hook — stop a provider key leaving in a prompt or a commit\n"+
 		"\n"+
 		"Usage:\n"+
-		"  lyntway hook install [--cursor] [--git] [--yes]\n"+
-		"      Register the check with Claude Code (~/.claude/settings.json), with\n"+
-		"      --cursor with Cursor (~/.cursor/hooks.json), or with --git as a\n"+
-		"      git pre-commit hook in the current repository. The file is backed up\n"+
-		"      beside itself first. Remove with `hook uninstall` or `lyntway undo`.\n"+
+		"  lyntway hook install "+choice+" [--git] [--yes]\n"+
+		"      Register the check with one editor — Claude Code unless a flag names\n"+
+		"      another — or with --git as git pre-commit and pre-push hooks in the\n"+
+		"      current repository. The file is backed up beside itself first.\n"+
+		"      Remove with `hook uninstall` or `lyntway undo`.\n"+
 		"\n"+
-		"  lyntway hook prompt [--cursor]\n"+
+		strings.Join(files, "")+
+		"\n"+
+		"  lyntway hook prompt "+choice+"\n"+
 		"      What the editor runs. Reads the prompt on stdin, looks for provider keys\n"+
 		"      and other credentials, and refuses the prompt if one is there. Nothing\n"+
 		"      is sent anywhere by this command; the prompt is read and dropped.\n"+
 		"\n"+
-		"  lyntway hook uninstall [--cursor] [--git]\n"+
+		"  lyntway hook uninstall "+choice+" [--git]\n"+
 		"      Take the entry out again.\n")
+}
+
+// replyKind is how an editor wants to be told a prompt may not go.
+type replyKind int
+
+const (
+	// replyExit2 is exit status 2 with the reason on stderr, and silence
+	// and status 0 to let the prompt through.
+	replyExit2 replyKind = iota
+	// replyCursor is {"continue": bool, "user_message": …} on stdout,
+	// status 0 either way.
+	replyCursor
+)
+
+// promptHook is one editor's prompt-submit hook.
+//
+// One table, because install, uninstall, undo, status and `secure` all
+// have to agree about which editors exist and where their entries live. A
+// hook added to install and forgotten in undo is an entry somebody cannot
+// remove with the command that promises to put everything back; one
+// forgotten in status is a protection nobody can see has lapsed.
+type promptHook struct {
+	Name  string // as people know it
+	Flag  string // the flag that selects it; "" for Claude Code, the default
+	Event string // the event name, exactly as the editor spells it
+	Where string // the file, as shown to people
+
+	file func() string
+
+	// Flat entries are {"command": …}. Nested ones are Claude Code's
+	// {"hooks": [{"type": "command", "command": …, "timeout": …}]}.
+	Flat bool
+	// Timeout is the nested entry's limit, in whatever unit that editor
+	// documents. Scanning a prompt takes milliseconds; the limit is there
+	// so a wedged process never holds a prompt hostage.
+	Timeout int
+	// Version is written as the file's "version" when it has none.
+	Version string
+
+	Reply replyKind
+
+	// AfterInstall is said once the entry is written, when the editor
+	// needs something done before it takes effect.
+	AfterInstall string
+
+	// Unseen is what status cannot see about an entry that is present,
+	// said beside the tick so the tick does not claim it.
+	Unseen string
+}
+
+var claudeHook = promptHook{
+	Name: "Claude Code", Event: "UserPromptSubmit", Where: "~/.claude/settings.json",
+	file: claudeHooksFile, Timeout: 10, Reply: replyExit2,
+	AfterInstall: "Claude Code reads the file when it starts; restart a running session.",
+}
+
+var cursorHook = promptHook{
+	Name: "Cursor", Flag: "cursor", Event: "beforeSubmitPrompt", Where: "~/.cursor/hooks.json",
+	file: cursorHooksFile, Flat: true, Version: "1", Reply: replyCursor,
+}
+
+// Codex CLI's UserPromptSubmit, read 25 Dec 2026 at
+// https://learn.chatgpt.com/docs/hooks (developers.openai.com/codex/hooks
+// redirects there). The user file is $CODEX_HOME/hooks.json, else
+// ~/.codex/hooks.json; the entry has Claude Code's nested shape; the prompt
+// arrives in "prompt"; exit 2 with the reason on stderr blocks; timeout is
+// in seconds. Codex runs a new or changed non-managed hook only after the
+// person reviews and trusts it in /hooks, so writing the file is not the
+// same as the hook running — both the install and status say so, and
+// neither can see whether it has been trusted.
+var codexHook = promptHook{
+	Name: "Codex CLI", Flag: "codex", Event: "UserPromptSubmit", Where: "~/.codex/hooks.json ($CODEX_HOME)",
+	file: codexHooksFile, Timeout: 10, Reply: replyExit2,
+	AfterInstall: "Codex runs a new hook only after you trust it: open Codex and approve it under /hooks.",
+	Unseen:       "once trusted in Codex's /hooks, which this cannot see",
+}
+
+// Gemini CLI's BeforeAgent, read 25 Dec 2026 at
+// https://geminicli.com/docs/hooks/reference/ and
+// https://geminicli.com/docs/hooks/. It fires after the person submits a
+// prompt and before planning; the prompt arrives in "prompt"; exit 2 "aborts
+// the turn and erases the prompt from context" with stderr as the reason;
+// anything else non-zero is a warning and the CLI continues, which is the
+// fail-open this hook relies on everywhere. Timeout is in milliseconds. No
+// matcher is written: the reference documents matchers only for tool
+// events.
+//
+// This is independent of guard, which cannot govern Gemini CLI's traffic
+// (guardUngovernable): the hook reads what the person typed, on this
+// machine, before any request exists.
+var geminiHook = promptHook{
+	Name: "Gemini CLI", Flag: "gemini", Event: "BeforeAgent", Where: "~/.gemini/settings.json",
+	file: geminiHooksFile, Timeout: 10000, Reply: replyExit2,
+	AfterInstall: "Gemini CLI reads the file when it starts; restart a running session.",
+}
+
+// promptHooks is every editor `hook install` can register with.
+//
+// Considered on 25 Dec 2026 and left out, because no current, documented
+// contract lets a hook refuse a prompt: GitHub Copilot CLI drops the output
+// of a userPromptSubmitted hook (docs.github.com/en/copilot/reference/
+// hooks-reference); VS Code's agent hooks are in preview and its page
+// defers to that same reference; Windsurf's Cascade hooks page now
+// redirects to Devin Desktop's, which has no pre_user_prompt; Cline's hooks
+// page is a stub pointing at JavaScript SDK plugins. Guessing a contract
+// would install a hook that looks like protection and is not.
+var promptHooks = []promptHook{claudeHook, cursorHook, codexHook, geminiHook}
+
+// hookFlags registers one boolean flag per editor that has one, and
+// returns the editor chosen: Claude Code when none was set, an error when
+// more than one was.
+func hookFlags(fs *flag.FlagSet, verb string) func() (promptHook, error) {
+	set := map[string]*bool{}
+	for _, h := range promptHooks {
+		if h.Flag != "" {
+			set[h.Flag] = fs.Bool(h.Flag, false, verb+" "+h.Name+" instead of Claude Code")
+		}
+	}
+	return func() (promptHook, error) {
+		chosen, n := claudeHook, 0
+		for _, h := range promptHooks {
+			if p := set[h.Flag]; p != nil && *p {
+				chosen = h
+				n++
+			}
+		}
+		if n > 1 {
+			return promptHook{}, fmt.Errorf("name one editor at a time")
+		}
+		return chosen, nil
+	}
 }
 
 // hookInput is the part of what the editor sends that matters here.
@@ -159,11 +303,16 @@ func article(noun string) string {
 // way.
 func hookPromptCommand(args []string) error {
 	fs := flag.NewFlagSet("hook prompt", flag.ExitOnError)
-	cursor := fs.Bool("cursor", false, "answer in Cursor's JSON form rather than by exit status")
+	which := hookFlags(fs, "answer")
 	_ = fs.Parse(args)
+	h, err := which()
+	if err != nil {
+		return err
+	}
 
 	refusal, err := checkPrompt(stdin)
-	if *cursor {
+	switch h.Reply {
+	case replyCursor:
 		answer := map[string]any{"continue": true}
 		if err != nil {
 			// Cursor is told to go on: a hook that cannot read its
@@ -206,16 +355,35 @@ func cursorHooksFile() string {
 	return ""
 }
 
+// codexHooksFile honours CODEX_HOME, because Codex does: a hook written to
+// ~/.codex while Codex reads another directory is installed nowhere.
+func codexHooksFile() string {
+	if d := strings.TrimSpace(os.Getenv("CODEX_HOME")); d != "" {
+		return filepath.Join(d, "hooks.json")
+	}
+	if h := home(); h != "" {
+		return filepath.Join(h, ".codex", "hooks.json")
+	}
+	return ""
+}
+
+func geminiHooksFile() string {
+	if h := home(); h != "" {
+		return filepath.Join(h, ".gemini", "settings.json")
+	}
+	return ""
+}
+
 // hookCommand is the command line the editor will run. The binary is
 // named by absolute path: the editor's PATH is not the terminal's, and a
 // hook that fails to start protects nobody while looking installed.
-func hookCommand(cursor bool) string {
+func hookCommand(h promptHook) string {
 	path := selfPath()
 	if strings.ContainsAny(path, " \t\"") {
 		path = fmt.Sprintf("%q", path)
 	}
-	if cursor {
-		return path + " hook prompt --cursor"
+	if h.Flag != "" {
+		return path + " hook prompt --" + h.Flag
 	}
 	return path + " hook prompt"
 }
@@ -293,7 +461,7 @@ func isOurHook(command string) bool {
 
 func hookInstall(args []string) error {
 	fs := flag.NewFlagSet("hook install", flag.ExitOnError)
-	cursor := fs.Bool("cursor", false, "install for Cursor instead of Claude Code")
+	which := hookFlags(fs, "install for")
 	git := fs.Bool("git", false, "install a git pre-commit hook in the current repository")
 	yes := fs.Bool("yes", false, "do not ask before writing")
 	_ = fs.Parse(args)
@@ -302,10 +470,11 @@ func hookInstall(args []string) error {
 		return hookInstallGit(*yes)
 	}
 
-	path, editor := claudeHooksFile(), "Claude Code"
-	if *cursor {
-		path, editor = cursorHooksFile(), "Cursor"
+	h, err := which()
+	if err != nil {
+		return err
 	}
+	path, editor := h.file(), h.Name
 	if path == "" {
 		return fmt.Errorf("this machine has no home directory")
 	}
@@ -326,7 +495,7 @@ func hookInstall(args []string) error {
 	// nothing was written. Two sentences contradicting each other, in one
 	// message, about whether the machine was changed.
 	if !*yes {
-		fmt.Fprintf(stdout, "\n%s will run this before every prompt:\n\n  %s\n\n", editor, hookCommand(*cursor))
+		fmt.Fprintf(stdout, "\n%s will run this before every prompt:\n\n  %s\n\n", editor, hookCommand(h))
 		fmt.Fprintf(stdout, "It reads the prompt, looks for provider keys and other credentials, and refuses\n")
 		fmt.Fprintf(stdout, "the prompt if one is there. It sends nothing anywhere.\n\n")
 		if !ask(fmt.Sprintf("Add it to %s? A backup is written first. [y/N] ", path)) {
@@ -335,7 +504,7 @@ func hookInstall(args []string) error {
 		}
 	}
 
-	changed, saved, err := writeHook(path, *cursor)
+	changed, saved, err := writeHook(path, h)
 	if err != nil {
 		return err
 	}
@@ -347,16 +516,20 @@ func hookInstall(args []string) error {
 	if saved != "" {
 		fmt.Fprintf(stdout, "      backup: %s\n", filepath.Base(saved))
 	}
-	fmt.Fprintln(stdout, "\nRemove it with `lyntway hook uninstall` or `lyntway undo`.")
-	if !*cursor {
-		fmt.Fprintln(stdout, "Claude Code reads the file when it starts; restart a running session.")
+	uninstall := "lyntway hook uninstall"
+	if h.Flag != "" {
+		uninstall += " --" + h.Flag
+	}
+	fmt.Fprintf(stdout, "\nRemove it with `%s` or `lyntway undo`.\n", uninstall)
+	if h.AfterInstall != "" {
+		fmt.Fprintln(stdout, h.AfterInstall)
 	}
 	return nil
 }
 
 func hookUninstall(args []string) error {
 	fs := flag.NewFlagSet("hook uninstall", flag.ExitOnError)
-	cursor := fs.Bool("cursor", false, "remove from Cursor instead of Claude Code")
+	which := hookFlags(fs, "remove from")
 	git := fs.Bool("git", false, "remove the git pre-commit hook from the current repository")
 	_ = fs.Parse(args)
 
@@ -364,11 +537,12 @@ func hookUninstall(args []string) error {
 		return hookUninstallGit()
 	}
 
-	path := claudeHooksFile()
-	if *cursor {
-		path = cursorHooksFile()
+	h, err := which()
+	if err != nil {
+		return err
 	}
-	removed, err := removeHook(path, *cursor, true)
+	path := h.file()
+	removed, err := removeHook(path, h, true)
 	if err != nil {
 		return err
 	}
@@ -395,20 +569,29 @@ func backupHooksFile(path string) (string, error) {
 	return dest, os.WriteFile(dest, body, 0o600)
 }
 
+// hookEntry is the entry this writes for one editor.
+func hookEntry(h promptHook) any {
+	if h.Flat {
+		return map[string]any{"command": hookCommand(h)}
+	}
+	return map[string]any{"hooks": []map[string]any{{
+		"type":    "command",
+		"command": hookCommand(h),
+		"timeout": h.Timeout,
+	}}}
+}
+
 // writeHook adds the entry to an editor's settings file, creating the
 // file when there is none. Everything else in the file is kept as it was.
-func writeHook(path string, cursor bool) (changed bool, saved string, err error) {
+func writeHook(path string, h promptHook) (changed bool, saved string, err error) {
 	doc, err := readJSONObject(path)
 	if err != nil {
 		return false, "", err
 	}
 
-	// Cursor:      {"version": 1, "hooks": {"beforeSubmitPrompt": [{"command": …}]}}
-	// Claude Code: {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": …, "timeout": …}]}]}}
-	event := "UserPromptSubmit"
-	if cursor {
-		event = "beforeSubmitPrompt"
-	}
+	// Flat (Cursor):     {"version": 1, "hooks": {"beforeSubmitPrompt": [{"command": …}]}}
+	// Nested (Claude):   {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": …, "timeout": …}]}]}}
+	event := h.Event
 	hooks := map[string]json.RawMessage{}
 	if raw, ok := doc["hooks"]; ok {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
@@ -431,28 +614,16 @@ func writeHook(path string, cursor bool) (changed bool, saved string, err error)
 	// reinstall picks up a new location after an upgrade.
 	ours := -1
 	for i, g := range groups {
-		if hookGroupIsOurs(g, cursor) {
+		if hookGroupIsOurs(g, h) {
 			ours = i
 			break
 		}
 	}
-	if ours >= 0 && hookGroupCommand(groups[ours], cursor) == hookCommand(cursor) {
+	if ours >= 0 && hookGroupCommand(groups[ours], h) == hookCommand(h) {
 		return false, "", nil
 	}
 
-	var entry any
-	if cursor {
-		entry = map[string]any{"command": hookCommand(true)}
-	} else {
-		entry = map[string]any{"hooks": []map[string]any{{
-			"type":    "command",
-			"command": hookCommand(false),
-			// Seconds. Scanning a prompt takes milliseconds; the limit
-			// is there so a wedged process never holds a prompt hostage.
-			"timeout": 10,
-		}}}
-	}
-	encoded, err := json.Marshal(entry)
+	encoded, err := json.Marshal(hookEntry(h))
 	if err != nil {
 		return false, "", err
 	}
@@ -467,9 +638,9 @@ func writeHook(path string, cursor bool) (changed bool, saved string, err error)
 	if doc["hooks"], err = json.Marshal(hooks); err != nil {
 		return false, "", err
 	}
-	if cursor {
+	if h.Version != "" {
 		if _, ok := doc["version"]; !ok {
-			doc["version"] = json.RawMessage("1")
+			doc["version"] = json.RawMessage(h.Version)
 		}
 	}
 
@@ -484,7 +655,7 @@ func writeHook(path string, cursor bool) (changed bool, saved string, err error)
 // removeHook takes our entry out and leaves the rest. With backup, the
 // file is copied first; `undo` passes false because the backup it just
 // restored from is still there.
-func removeHook(path string, cursor bool, backup bool) (bool, error) {
+func removeHook(path string, h promptHook, backup bool) (bool, error) {
 	if !exists(path) {
 		return false, nil
 	}
@@ -492,10 +663,7 @@ func removeHook(path string, cursor bool, backup bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	event := "UserPromptSubmit"
-	if cursor {
-		event = "beforeSubmitPrompt"
-	}
+	event := h.Event
 	hooks := map[string]json.RawMessage{}
 	if raw, ok := doc["hooks"]; ok {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
@@ -510,7 +678,7 @@ func removeHook(path string, cursor bool, backup bool) (bool, error) {
 	}
 	kept := groups[:0]
 	for _, g := range groups {
-		if !hookGroupIsOurs(g, cursor) {
+		if !hookGroupIsOurs(g, h) {
 			kept = append(kept, g)
 		}
 	}
@@ -535,40 +703,22 @@ func removeHook(path string, cursor bool, backup bool) (bool, error) {
 	return true, writeJSONObject(path, doc)
 }
 
-// hookGroupIsOurs recognises an entry this command wrote, in either
-// editor's shape. A group somebody else wrote that also runs lyntway is
-// treated as ours too: there is no second reason to run this command.
-func hookGroupIsOurs(group json.RawMessage, cursor bool) bool {
-	if cursor {
-		var g struct {
-			Command string `json:"command"`
-		}
-		return json.Unmarshal(group, &g) == nil && isOurHook(g.Command)
-	}
-	var g struct {
-		Hooks []struct {
-			Command string `json:"command"`
-		} `json:"hooks"`
-	}
-	if json.Unmarshal(group, &g) != nil {
-		return false
-	}
-	for _, h := range g.Hooks {
-		if isOurHook(h.Command) {
-			return true
-		}
-	}
-	return false
+// hookGroupIsOurs recognises an entry this command wrote, in the editor's
+// shape. A group somebody else wrote that also runs lyntway is treated as
+// ours too: there is no second reason to run this command.
+func hookGroupIsOurs(group json.RawMessage, h promptHook) bool {
+	return hookGroupCommand(group, h) != ""
 }
 
 // hookGroupCommand returns the command line in one of our entries, so a
-// stale one can be told apart from a current one.
-func hookGroupCommand(group json.RawMessage, cursor bool) string {
-	if cursor {
+// stale one can be told apart from a current one, and nothing for an entry
+// that is not ours.
+func hookGroupCommand(group json.RawMessage, h promptHook) string {
+	if h.Flat {
 		var g struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(group, &g) != nil {
+		if json.Unmarshal(group, &g) != nil || !isOurHook(g.Command) {
 			return ""
 		}
 		return g.Command
@@ -581,31 +731,120 @@ func hookGroupCommand(group json.RawMessage, cursor bool) string {
 	if json.Unmarshal(group, &g) != nil {
 		return ""
 	}
-	for _, h := range g.Hooks {
-		if isOurHook(h.Command) {
-			return h.Command
+	for _, c := range g.Hooks {
+		if isOurHook(c.Command) {
+			return c.Command
 		}
 	}
 	return ""
 }
 
-// removeHooksEverywhere is what `undo` calls: both editors and the
-// current directory's git hook, no backup.
-func removeHooksEverywhere() (n int) {
-	for _, f := range []struct {
-		path   string
-		cursor bool
-	}{{claudeHooksFile(), false}, {cursorHooksFile(), true}} {
-		if f.path == "" {
+// installedHookCommand is the command line of our entry in an editor's
+// file, and whether the file could be read at all. Empty when there is no
+// entry of ours.
+func installedHookCommand(h promptHook) (command string, readable bool) {
+	path := h.file()
+	if path == "" || !exists(path) {
+		return "", true
+	}
+	doc, err := readJSONObject(path)
+	if err != nil {
+		return "", false
+	}
+	hooks := map[string]json.RawMessage{}
+	if raw, ok := doc["hooks"]; ok && json.Unmarshal(raw, &hooks) != nil {
+		return "", false
+	}
+	var groups []json.RawMessage
+	if raw, ok := hooks[h.Event]; ok && json.Unmarshal(raw, &groups) != nil {
+		return "", false
+	}
+	for _, g := range groups {
+		if c := hookGroupCommand(g, h); c != "" {
+			return c, true
+		}
+	}
+	return "", true
+}
+
+// hookBinary is the program a hook command line runs: the part before
+// " hook prompt", unquoted when hookCommand quoted it.
+func hookBinary(command string) string {
+	i := strings.Index(command, " hook prompt")
+	if i < 0 {
+		return ""
+	}
+	bin := strings.TrimSpace(command[:i])
+	if unquoted, err := strconv.Unquote(bin); err == nil {
+		return unquoted
+	}
+	return bin
+}
+
+// promptHookStatusLines say, for `lyntway status`, which editors refuse a
+// prompt that carries a key.
+//
+// Until 25 Dec 2026 status said nothing about the hook at all, and the one
+// state worth catching is the one that looks installed: an entry naming a
+// binary that has since gone — swept out of /tmp, evicted from the npx
+// cache. The editor runs a missing file, treats the failure as a broken
+// hook, and sends the prompt. That is a cross here, never a tick, with the
+// command that repairs it (writeHook rewrites a stale entry of ours).
+//
+// An editor whose directory is not on this machine gets no line: listing
+// software somebody does not have as "not installed" is noise that buries
+// the line that matters.
+func promptHookStatusLines() []string {
+	var out []string
+	for _, h := range promptHooks {
+		path := h.file()
+		if path == "" || !isDir(filepath.Dir(path)) {
 			continue
 		}
-		removed, err := removeHook(f.path, f.cursor, false)
+		out = append(out, promptHookStatusLine(h, exists))
+	}
+	return out
+}
+
+func promptHookStatusLine(h promptHook, present func(string) bool) string {
+	name := "Prompt hook — " + h.Name
+	install := "lyntway hook install"
+	if h.Flag != "" {
+		install += " --" + h.Flag
+	}
+	command, readable := installedHookCommand(h)
+	switch {
+	case !readable:
+		return fmt.Sprintf("  ? %-46s %s could not be read", name, h.file())
+	case command == "":
+		return fmt.Sprintf("  · %-46s not installed — `%s`", name, install)
+	}
+	bin := hookBinary(command)
+	if bin == "" || !present(bin) {
+		return fmt.Sprintf("  ✗ %-46s installed, but it runs %s, which is not there;\n"+
+			"      %s sends every prompt unchecked until `%s` repairs it", name, orDefaultName(bin, "nothing"), h.Name, install)
+	}
+	if h.Unseen != "" {
+		return fmt.Sprintf("  ~ %-46s installed; refuses a prompt that carries a key %s", name, h.Unseen)
+	}
+	return fmt.Sprintf("  ✓ %-46s refuses a prompt that carries a key", name)
+}
+
+// removeHooksEverywhere is what `undo` calls: every editor and the
+// current directory's git hook, no backup.
+func removeHooksEverywhere() (n int) {
+	for _, h := range promptHooks {
+		path := h.file()
+		if path == "" {
+			continue
+		}
+		removed, err := removeHook(path, h, false)
 		if err != nil {
-			fmt.Fprintf(stdout, "  ✗ %s — %v\n", f.path, err)
+			fmt.Fprintf(stdout, "  ✗ %s — %v\n", path, err)
 			continue
 		}
 		if removed {
-			fmt.Fprintf(stdout, "  ✓ %s — hook removed\n", f.path)
+			fmt.Fprintf(stdout, "  ✓ %s — hook removed\n", path)
 			n++
 		}
 	}
@@ -940,13 +1179,15 @@ func readJSONObject(path string) (map[string]json.RawMessage, error) {
 // no hook and no next step, which is what the October acceptance run hit
 // on Cursor. The exact block is printed so the fix is a paste.
 func hookByHand(path string) string {
-	cursor := strings.Contains(path, ".cursor")
-	event, entry := "UserPromptSubmit", `{"hooks": [{"type": "command", "command": "`+hookCommand(false)+`", "timeout": 10}]}`
-	if cursor {
-		event, entry = "beforeSubmitPrompt", `{"command": "`+hookCommand(true)+`"}`
+	h := claudeHook
+	for _, p := range promptHooks {
+		if p.file() == path {
+			h = p
+		}
 	}
+	entry, _ := json.Marshal(hookEntry(h))
 	return "Add this to it by hand, inside the \"hooks\" object:\n\n" +
-		"  \"" + event + "\": [" + entry + "]\n\n" +
+		"  \"" + h.Event + "\": [" + string(entry) + "]\n\n" +
 		"If the file holds something this does not understand, move it aside and run this\n" +
 		"again — a backup is written either way, and `lyntway undo` puts everything back."
 }

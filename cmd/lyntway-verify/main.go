@@ -475,14 +475,23 @@ type output struct {
 	// Truncated means the digests cover the prefix of a stream that was
 	// cut, by policy or because it could not be read to its end; the
 	// warning says which. The remainder never reached the caller.
-	Truncated   bool     `json:"truncated,omitempty"`
-	ChainID     string   `json:"chain_id,omitempty"`
-	ChainLength int      `json:"chain_length,omitempty"`
-	ChainHead   string   `json:"chain_head,omitempty"`
-	Degraded    int      `json:"degraded_count,omitempty"`
-	Bypassed    int      `json:"bypassed_count,omitempty"`
-	Warnings    []string `json:"warnings,omitempty"`
-	Error       string   `json:"error,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	ChainID     string `json:"chain_id,omitempty"`
+	ChainLength int    `json:"chain_length,omitempty"`
+	ChainHead   string `json:"chain_head,omitempty"`
+	// ChainFirstSeq and ChainLastSeq are the run the chain check covered.
+	// A run that verifies says nothing was removed between them, and
+	// nothing about before the first or after the last.
+	ChainFirstSeq *uint64 `json:"chain_first_seq,omitempty"`
+	ChainLastSeq  *uint64 `json:"chain_last_seq,omitempty"`
+	// SignerNote says what the signing key can show when it is one a
+	// deployment or a machine generated for itself. See selfSignedNote.
+	SignerNote string   `json:"signer_note,omitempty"`
+	ChainKeys  []string `json:"chain_key_ids,omitempty"`
+	Degraded   int      `json:"degraded_count,omitempty"`
+	Bypassed   int      `json:"bypassed_count,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
+	Error      string   `json:"error,omitempty"`
 
 	// Inclusion is present when -inclusion was given and the log's receipt
 	// verified. Its absence means nothing was checked, not that the
@@ -800,6 +809,19 @@ func verifyOne(data []byte, keys receipt.KeyResolver, opts receipt.VerifyOptions
 
 func verifyChain(data []byte, keys receipt.KeyResolver, opts receipt.VerifyOptions, jsonOut bool) int {
 	raws, err := decodeReceipts(data)
+	var partial *partialLastError
+	if errors.As(err, &partial) {
+		// Said for what it is, with what the complete receipts before it
+		// show, and still a failure: a file with a broken last line is not
+		// the file that was written.
+		what := "they do not verify either"
+		if _, cerr := receipt.VerifyChainJSON(raws, keys, opts); cerr == nil {
+			what = "they verify as a chain on their own"
+		} else {
+			what += ": " + cerr.Error()
+		}
+		return fail(jsonOut, fmt.Errorf("%v; %s", partial, what), 1)
+	}
 	if err != nil {
 		return fail(jsonOut, err, 2)
 	}
@@ -825,6 +847,26 @@ func verifyChain(data []byte, keys receipt.KeyResolver, opts receipt.VerifyOptio
 		Degraded:     chain.Degraded,
 		Bypassed:     chain.Bypassed,
 	}
+	var firstSeq, lastSeq uint64
+	if n := len(chain.Results); n > 0 {
+		var head, tail struct {
+			Chain receipt.Chain `json:"chain"`
+		}
+		_ = json.Unmarshal(raws[0], &head)
+		_ = json.Unmarshal(raws[len(raws)-1], &tail)
+		firstSeq, lastSeq = head.Chain.Seq, tail.Chain.Seq
+		out.ChainFirstSeq, out.ChainLastSeq = &firstSeq, &lastSeq
+		seen := map[string]bool{}
+		for _, r := range chain.Results {
+			if r != nil && !seen[r.KeyID] {
+				seen[r.KeyID] = true
+				out.ChainKeys = append(out.ChainKeys, r.KeyID)
+				if note := selfSignedNote(r.KeyID); note != "" && out.SignerNote == "" {
+					out.SignerNote = note
+				}
+			}
+		}
+	}
 	if chain.Bypassed > 0 {
 		out.Status = "VERIFIED — CONTAINS BYPASSED ACTIONS"
 	} else if chain.Degraded > 0 {
@@ -843,8 +885,18 @@ func verifyChain(data []byte, keys receipt.KeyResolver, opts receipt.VerifyOptio
 
 	fmt.Printf("%s\n\n", statusLine(out.Status, out.FullStrength))
 	fmt.Printf("  chain          %s\n", chain.ChainID)
-	fmt.Printf("  receipts       %d (links intact, no gaps)\n", chain.Length)
+	fmt.Printf("  receipts       %d, seq %d to %d (links intact, no gaps between them)\n", chain.Length, firstSeq, lastSeq)
+	// The limit of a chain check, printed beside it: any contiguous run
+	// verifies, so a run cut at either end reads the same as a whole one.
+	fmt.Printf("  covers         this run only: a receipt removed before seq %d or after seq %d\n", firstSeq, lastSeq)
+	fmt.Printf("                 leaves no trace here; only a head held elsewhere can show that\n")
 	fmt.Printf("  head           %s\n", chain.Head)
+	for _, id := range out.ChainKeys {
+		fmt.Printf("  signed by      %s\n", id)
+	}
+	if out.SignerNote != "" {
+		fmt.Printf("                 %s\n", out.SignerNote)
+	}
 	if chain.Degraded > 0 {
 		fmt.Printf("  degraded       %d of %d actions ran with reduced detection\n", chain.Degraded, chain.Length)
 	}
@@ -872,6 +924,7 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 		Reported:     res.Reported,
 		Approval:     r.Governance.Approval,
 		KeyID:        res.KeyID,
+		SignerNote:   selfSignedNote(res.KeyID),
 		Provenance:   string(res.Provenance),
 		Vantage:      res.Vantage,
 		Algorithm:    string(res.Algorithm),
@@ -1020,6 +1073,9 @@ func reportWith(jsonOut bool, res *receipt.Result, r *receipt.Receipt, policyErr
 	// right regardless: the value is the policy's, not ours to reformat.
 	fmt.Printf("  policy         %s %s\n", r.Governance.Policy.ID, r.Governance.Policy.Version)
 	fmt.Printf("  signed by      %s (%s)\n", res.KeyID, res.Algorithm)
+	if note := selfSignedNote(res.KeyID); note != "" {
+		fmt.Printf("                 %s\n", note)
+	}
 	// Printed high, next to the action rather than among the footnotes: a
 	// reader deciding what a receipt is worth needs to know whether the
 	// issuer saw this or was told about it before they read the details.
@@ -1339,6 +1395,13 @@ func reportAnchors(r *receipt.Receipt, results []anchor.AnchorResult, err error)
 // forward-vocabulary work; -chain parsed into structs and threw the bytes
 // away, so a chain containing one newer receipt printed NOT VERIFIED and
 // exited 1.
+// partialLastError reports input that ends in an incomplete receipt.
+type partialLastError struct{ complete int }
+
+func (e *partialLastError) Error() string {
+	return fmt.Sprintf("the last line is an incomplete receipt — a write that did not finish — after %d complete %s", e.complete, map[bool]string{true: "receipt", false: "receipts"}[e.complete == 1])
+}
+
 func decodeReceipts(data []byte) ([][]byte, error) {
 	trimmed := bytes.TrimLeft(data, " \t\r\n")
 	if len(trimmed) > 0 && trimmed[0] == '[' {
@@ -1363,6 +1426,13 @@ func decodeReceipts(data []byte) ([][]byte, error) {
 			if err == io.EOF {
 				break
 			}
+			if errors.Is(err, io.ErrUnexpectedEOF) && len(out) > 0 {
+				// The input ends part-way through a receipt: a write a
+				// crash cut short, the commonest damage a JSONL file takes.
+				// Named as that, so it is not read as tampering, and never
+				// passed over: the file as given does not verify.
+				return out, &partialLastError{complete: len(out)}
+			}
 			return nil, fmt.Errorf("parsing receipt %d: %w", len(out)+1, err)
 		}
 		out = append(out, []byte(raw))
@@ -1371,4 +1441,24 @@ func decodeReceipts(data []byte) ([][]byte, error) {
 		return nil, fmt.Errorf("no receipts in input")
 	}
 	return out, nil
+}
+
+// selfSignedNote says what a key that signed for itself can show, for the
+// two id prefixes Lyntway's own tools give such keys: a Community Edition
+// deployment's (selfhosted-) and a laptop's (local-).
+//
+// Printed under "signed by" because that is the line a reader decides on.
+// VERIFIED over a self-signed receipt is true and easy to over-read: it
+// says the receipt matches the key in the keys file you were handed, and
+// whoever handed you that file controls the key. The prefix is only a
+// name, so this adds a caveat and never removes one: a key without either
+// prefix gets no note, not a promotion.
+func selfSignedNote(keyID string) string {
+	switch {
+	case strings.HasPrefix(keyID, "selfhosted-"):
+		return "a key a self-hosted deployment generated for itself: this shows what that deployment recorded, not that Lyntway did"
+	case strings.HasPrefix(keyID, "local-"):
+		return "a key one machine generated for itself: this shows what that machine recorded, not that Lyntway did"
+	}
+	return ""
 }

@@ -11,10 +11,12 @@ closed with a link to the release that contains it. **Your commit keeps
 your name:** it is applied with you as author, or with a
 `Co-authored-by:` trailer when it had to be adapted.
 
-Before your first pull request is applied you will be asked to sign the
+Before your first pull request is applied you will be asked to sign a
 Contributor License Agreement, once, through a bot comment on the pull
 request. It lets us ship your change in the hosted service as well as
-here; the code you contribute stays under this repository's licence.
+here; the code you contribute stays under this repository's licence. **The
+agreement's text is awaiting approval and is not yet published**, so pull
+requests are reviewed now and applied once it is.
 
 ## Before you open one
 
@@ -32,7 +34,20 @@ be readable in an afternoon.
 
 - **A detector rule** with a validator (a checksum, a known prefix) and
   tests for what it must find and what it must not. A rule that fires on
-  ordinary text is worse than no rule.
+  ordinary text is worse than no rule. Rules live in `detect/` and nowhere
+  else: the gateway, the CLI, the MCP governor and the browser extension
+  all run that one package, and a second copy of the rules is how a tool
+  ends up disagreeing with the receipts it writes. A new rule needs:
+  - the rule in `detect/rules*.go` or `detect/ids_*.go`, with its validator;
+  - a human name in `detect/labels.go` (`detect.Label`), so people read
+    "Card number" beside `pci.card_number`, not the identifier alone;
+  - vectors that must match and vectors that must not, including ordinary
+    sentences in `falsealarm_test.go`;
+  - synthetic values only. Never a real person's number or a live key,
+    even a revoked one: the secret scanner reads every branch.
+- **A Community Edition route or example.** `lyntway up` is in
+  `cmd/lyntway/ce*.go`. Examples for SDKs and frameworks go in
+  `examples/ce/`, and each one must run against a real `lyntway up`.
 - **A verifier message** that says more precisely what a receipt does and
   does not establish. A receipt must never be described as claiming more
   than it records.

@@ -178,7 +178,8 @@ func historyReport(res agentsecrets.Result, creds []agentsecrets.Credential, all
 			fmt.Fprint(stdout, "\nNo coding-agent files on this machine, so there was nothing to read.\n\n"+
 				"That is not the same as a clean machine. It means none of the places these tools\n"+
 				"keep their history exists here — no Claude Code, Codex, Cursor, Windsurf, Gemini\n"+
-				"CLI, Cline, Aider or Continue state under your home directory.\n\n"+
+				"CLI, Cline, Roo Code, Aider, Continue, opencode or GitHub Copilot state under your\n"+
+				"home directory.\n\n"+
 				"  If an agent runs as another user or in a container, run this there.\n"+
 				"  If the history is inside a project, add it:  lyntway history --project .\n"+
 				"  For keys in the project's own files instead:  lyntway scan\n\n")

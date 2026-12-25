@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -135,6 +136,10 @@ type proxyOptions struct {
 	// one thing a receipt must never say when nothing was tampered with.
 	store govern.ChainStore
 
+	// policy replaces the engine's default. guard substitutes credentials
+	// instead of refusing them; see guardPolicy.
+	policy *govern.Policy
+
 	// onDecision, when set, is called for every governed message. guard
 	// uses it to put the refusal in front of the person at the terminal,
 	// who would otherwise see only whatever their tool makes of a 403.
@@ -144,6 +149,32 @@ type proxyOptions struct {
 	// provider said the call cost. metered is false when it said nothing,
 	// which is a state and not a zero.
 	onUsage func(model string, u usage.TokenUsage, metered bool)
+
+	// The Community Edition mounts this listener once per provider behind
+	// its own server (ce.go). These four are what it changes, and nothing
+	// else about the request, reply or stream path differs, so `proxy`,
+	// `guard` and `up` cannot drift apart.
+	//
+	// mounted skips the loopback check: the CE server does its own
+	// listening and decides for itself what it may bind to.
+	mounted bool
+	// signer and keyNote replace the laptop's key with the deployment's
+	// own. keyNote is what the issuer name says about the key.
+	signer  receipt.Signer
+	keyNote string
+	// standalone never reads `lyntway login`'s config: no account, no
+	// reporting, no request signing. A self-hosted deployment has no
+	// account, and a laptop's sign-in leaking into a server it happened to
+	// be started on would send that server's counts to somebody's account.
+	standalone bool
+	// lazySink opens the receipt file on the first receipt rather than at
+	// start. The Community Edition mounts a dozen routes and most see no
+	// traffic; an empty file per route reads to lyntway-verify as "no
+	// receipts in input", which is a failure line about nothing.
+	lazySink bool
+	// onWritten, when set, is told where each receipt landed in the file,
+	// after it is written. The Community Edition indexes by it.
+	onWritten func(r *receipt.Receipt, at receiptAt)
 }
 
 func proxyCmd(args []string) error {
@@ -249,9 +280,21 @@ type localProxy struct {
 	onUsage    func(model string, u usage.TokenUsage, metered bool)
 
 	receiptsPath string
+	sinkMu       sync.Mutex
 	sink         *os.File
-	keyID        string
-	keyNote      string
+	lazySink     bool
+	onWritten    func(r *receipt.Receipt, at receiptAt)
+
+	// issueMu is this listener's chain, held from the moment the engine
+	// numbers a receipt until its line is in the file, so the file is in
+	// sequence order. chainStore advances chain.json only after the line
+	// is written. See receiptfile.go.
+	issueMu    sync.Mutex
+	chainStore *writeFirstStore
+	// fileLock is released on close; see newLocalProxy.
+	fileLock func()
+	keyID    string
+	keyNote  string
 
 	// reporter is nil when nothing is to be sent, which is an ordinary
 	// state: the receipts on disk are the record either way.
@@ -284,16 +327,18 @@ type localProxy struct {
 }
 
 func newLocalProxy(opts proxyOptions) (*localProxy, error) {
-	host, _, err := net.SplitHostPort(opts.Listen)
-	if err != nil {
-		return nil, fmt.Errorf("--listen %q is not host:port", opts.Listen)
-	}
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		// Nothing here authenticates a caller. A listener on a network
-		// address would govern anybody's traffic under this machine's key
-		// and write it into this user's receipts; a self-hosted server is
-		// the tool for that.
-		return nil, fmt.Errorf("--listen %s is not a loopback address; this proxy has no authentication and listens only on this machine", opts.Listen)
+	if !opts.mounted {
+		host, _, err := net.SplitHostPort(opts.Listen)
+		if err != nil {
+			return nil, fmt.Errorf("--listen %q is not host:port", opts.Listen)
+		}
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			// Nothing here authenticates a caller. A listener on a network
+			// address would govern anybody's traffic under this machine's key
+			// and write it into this user's receipts; `lyntway up` is the
+			// tool for that, and it asks for a token before it binds one.
+			return nil, fmt.Errorf("--listen %s is not a loopback address; this proxy has no authentication and listens only on this machine", opts.Listen)
+		}
 	}
 
 	upstream, err := url.Parse(opts.Upstream)
@@ -311,9 +356,18 @@ func newLocalProxy(opts proxyOptions) (*localProxy, error) {
 		tool = proxyTool
 	}
 
-	c, signedIn := loadConfigQuietly()
-	signer, keyNote, err := loadProxySigner(c, signedIn)
-	if err != nil {
+	var (
+		c        config
+		signedIn bool
+		signer   receipt.Signer
+		keyNote  string
+	)
+	if !opts.standalone {
+		c, signedIn = loadConfigQuietly()
+	}
+	if opts.signer != nil {
+		signer, keyNote = opts.signer, opts.keyNote
+	} else if signer, keyNote, err = loadProxySigner(c, signedIn); err != nil {
 		return nil, err
 	}
 
@@ -339,16 +393,52 @@ func newLocalProxy(opts proxyOptions) (*localProxy, error) {
 			store = &proxyChainStore{path: filepath.Join(dir, "chain.json")}
 		}
 		receiptsPath = filepath.Join(dir, label+"-"+name+".jsonl")
-		sink, err = os.OpenFile(receiptsPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return nil, fmt.Errorf("opening the receipt file: %w", err)
+		if !opts.lazySink {
+			sink, err = os.OpenFile(receiptsPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				return nil, fmt.Errorf("opening the receipt file: %w", err)
+			}
 		}
 	}
 
+	// The file is the record and is repaired before anything appends to
+	// it; the stored position follows the file, forward only. See
+	// receiptfile.go.
+	var wf *writeFirstStore
+	var fileLock func()
+	if store != nil {
+		// Locked before it is repaired. A second `lyntway proxy` started
+		// by mistake on the same file used to repair it — cut its last
+		// line — while the first was appending to it. The kernel drops the
+		// lock when the process dies, so a crash never leaves it held.
+		// Not on Windows, where the lock is a file that a crash leaves
+		// behind: a laptop proxy refusing to start until somebody finds
+		// and deletes it is worse than the rare mistake this guards.
+		if runtime.GOOS != "windows" {
+			unlock, err := lockCEData(receiptsPath + ".lock")
+			if err != nil {
+				return nil, fmt.Errorf("%s is in use: %w", receiptsPath, err)
+			}
+			fileLock = unlock
+		}
+		last, err := repairReceiptFile(receiptsPath, label+"/"+name, os.Stderr)
+		if err != nil {
+			return nil, err
+		}
+		if err := reconcileChain(store, last, label+"/"+name, os.Stderr); err != nil {
+			return nil, fmt.Errorf("reading the chain position: %w", err)
+		}
+		wf = newWriteFirstStore(store)
+	}
+	var engineStore govern.ChainStore
+	if wf != nil {
+		engineStore = wf
+	}
 	engine, err := govern.New(govern.Config{
 		Signer:     signer,
 		Issuer:     "lyntway " + label + " (" + keyNote + ")",
-		ChainStore: store,
+		ChainStore: engineStore,
+		Policy:     opts.policy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("starting the engine: %w", err)
@@ -399,6 +489,10 @@ func newLocalProxy(opts proxyOptions) (*localProxy, error) {
 		client:         &http.Client{Transport: &http.Transport{Proxy: nil}},
 		receiptsPath:   receiptsPath,
 		sink:           sink,
+		lazySink:       opts.lazySink,
+		onWritten:      opts.onWritten,
+		chainStore:     wf,
+		fileLock:       fileLock,
 		keyID:          signer.KeyID(),
 		keyNote:        keyNote,
 		reporter:       reporter,
@@ -425,8 +519,15 @@ func sameHost(upstream *url.URL, origin string) bool {
 
 func (p *localProxy) close() {
 	p.reporter.close()
+	p.sinkMu.Lock()
 	if p.sink != nil {
 		p.sink.Close()
+		p.sink = nil
+	}
+	p.sinkMu.Unlock()
+	if p.fileLock != nil {
+		p.fileLock()
+		p.fileLock = nil
 	}
 }
 
@@ -776,7 +877,7 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", err.Error(), "")
 		return
 	}
-	outRes, err := p.engine.Govern(govern.Request{
+	outRes, outAt, err := p.governAndWrite(govern.Request{
 		ChainID:   p.chain,
 		ReceiptID: id,
 		Content:   body,
@@ -798,7 +899,7 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", "the request could not be governed: "+err.Error(), "")
 		return
 	}
-	p.record(outRes, requestLine, receipt.DirectionRequest)
+	p.record(outRes, outAt, requestLine, receipt.DirectionRequest)
 
 	w.Header().Set("X-Lyntway-Request-Receipt", outRes.Receipt.ID)
 	w.Header().Set("X-Lyntway-Request-Decision", string(outRes.Decision))
@@ -872,9 +973,17 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyBody))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxProxyReply)+1))
 	if err != nil {
 		p.writeProxyError(w, http.StatusBadGateway, "lyntway_upstream", "the model server's reply could not be read", outRes.Receipt.ID)
+		return
+	}
+	if len(raw) > maxProxyReply {
+		// Until 23 Dec 2026 the reply was cut here without a word and the
+		// first 32 MiB governed and receipted as though they were all of it:
+		// a full scan of part of a payload. Now none of it is passed on, and
+		// the receipt says what was read and that the rest was not.
+		p.refuseOversizeReply(w, inbound, raw[:maxProxyReply], requestLine, outRes.Receipt.ID)
 		return
 	}
 	// String by string when the reply is JSON, so a restored value with a
@@ -888,7 +997,11 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// as written.
 	var restored []byte
 	if resp.StatusCode < 400 {
-		governed, gerr := p.engine.GovernReply(scope, raw)
+		// The route's name, as the hosted gateway passes its upstream's: a
+		// policy rule scoped to one upstream decided requests and was
+		// skipped on replies until 23 Dec 2026, because nothing here said
+		// which upstream a reply came from.
+		governed, gerr := p.engine.GovernReply(scope, raw, govern.WithTarget(p.name))
 		switch {
 		case errors.Is(gerr, govern.ErrStreamUnsafe), errors.Is(gerr, govern.ErrReplyNotJSON):
 			// Something the policy refuses to release, or a reply that is
@@ -926,12 +1039,12 @@ func (p *localProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", err.Error(), outRes.Receipt.ID)
 		return
 	}
-	inRes, err := p.engine.Govern(inbound)
+	inRes, inAt, err := p.governAndWrite(inbound)
 	if err != nil {
 		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", "the reply could not be governed: "+err.Error(), outRes.Receipt.ID)
 		return
 	}
-	p.record(inRes, requestLine, receipt.DirectionResponse)
+	p.record(inRes, inAt, requestLine, receipt.DirectionResponse)
 	// Read from what the provider sent, not from the governed copy: the
 	// usage object is the provider's own bookkeeping and has nothing to
 	// do with what we did to the text around it.
@@ -1003,13 +1116,101 @@ func proxyRefusalMessage(res *govern.Result, what, destination string) string {
 
 // record keeps the receipt, the counts, and — when signed in — tells the
 // account the classes and counts. Content, digests and values stay here.
-func (p *localProxy) record(res *govern.Result, requestLine string, dir receipt.Direction) {
+// maxProxyReply is the largest reply read whole. A variable so a test can
+// reach it without sending 32 MiB.
+var maxProxyReply = maxProxyBody
+
+// refuseOversizeReply records a reply too large to govern whole and tells
+// the client it was withheld. The receipt covers the part that was read,
+// says the reply was truncated, and carries a degraded component naming
+// what was not read, so it can never read as a full scan.
+func (p *localProxy) refuseOversizeReply(w http.ResponseWriter, inbound govern.Request, head []byte, requestLine, requestReceipt string) {
+	inbound.Content = head
+	inbound.Inspect = true
+	inbound.Truncated = true
+	inbound.Components = append(inbound.Components, receipt.Component{
+		Name:   "reply-size",
+		Health: receipt.HealthDegraded,
+		Detail: fmt.Sprintf("the reply was larger than %d bytes; only the first %d were read, and none of it was passed on", maxProxyReply, maxProxyReply),
+	})
+	id, err := proxyReceiptID()
+	if err != nil {
+		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", err.Error(), requestReceipt)
+		return
+	}
+	inbound.ReceiptID = id
+	res, at, err := p.governAndWrite(inbound)
+	if err != nil {
+		p.writeProxyError(w, http.StatusInternalServerError, "lyntway_internal", "the reply could not be receipted: "+err.Error(), requestReceipt)
+		return
+	}
+	p.record(res, at, requestLine, receipt.DirectionResponse)
+	w.Header().Set("X-Lyntway-Receipt", res.Receipt.ID)
+	p.writeProxyError(w, http.StatusBadGateway, "lyntway_too_large",
+		fmt.Sprintf("the model server's reply is larger than the %d bytes this proxy governs, so it was not passed on", maxProxyReply), res.Receipt.ID)
+}
+
+// governAndWrite governs one message and writes its receipt, holding the
+// chain across both; see issueMu.
+func (p *localProxy) governAndWrite(req govern.Request) (*govern.Result, receiptAt, error) {
+	p.issueMu.Lock()
+	defer p.issueMu.Unlock()
+	res, err := p.engine.Govern(req)
+	if err != nil {
+		return nil, receiptAt{off: -1}, err
+	}
+	at := p.writeReceipt(res.Receipt)
+	if at.off >= 0 && p.chainStore != nil {
+		if err := p.chainStore.commit(p.chain); err != nil {
+			// The receipt is on disk; the next start reads the position
+			// back from the file (reconcileChain).
+			fmt.Fprintf(os.Stderr, "lyntway: saving the position of chain %s: %v\n", p.chain, err)
+		}
+	}
+	return res, at, nil
+}
+
+// writeReceipt appends one receipt to the file, opening it first if this
+// listener opens lazily. A receipt that cannot be written must not stop the
+// application working; the failure is printed, and the gap it leaves is
+// what a verifier will report.
+func (p *localProxy) writeReceipt(r *receipt.Receipt) receiptAt {
+	if p.receiptsPath == "" {
+		return receiptAt{off: -1}
+	}
+	p.sinkMu.Lock()
+	defer p.sinkMu.Unlock()
+	if p.sink == nil && p.lazySink {
+		f, err := os.OpenFile(p.receiptsPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "lyntway: opening %s: %v\n", p.receiptsPath, err)
+			return receiptAt{off: -1}
+		}
+		p.sink = f
+	}
+	if p.sink == nil {
+		return receiptAt{off: -1}
+	}
+	at, err := appendReceipt(p.sink, r)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lyntway: writing receipt %s to %s: %v\n", r.ID, p.receiptsPath, err)
+	}
+	return at
+}
+
+func (p *localProxy) record(res *govern.Result, at receiptAt, requestLine string, dir receipt.Direction) {
 	p.mu.Lock()
 	p.requests++
 	for _, f := range res.Findings {
 		p.findings[detect.Class(f.Class)] += f.Count
 	}
 	p.mu.Unlock()
+
+	// The line is already written (governAndWrite), so whoever is told can
+	// read it back.
+	if p.onWritten != nil && at.off >= 0 {
+		p.onWritten(res.Receipt, at)
+	}
 
 	if p.onDecision != nil {
 		p.onDecision(res, dir)
@@ -1029,16 +1230,6 @@ func (p *localProxy) record(res *govern.Result, requestLine string, dir receipt.
 		})
 	}
 
-	if p.sink == nil {
-		return
-	}
-	encoded, err := json.Marshal(res.Receipt)
-	if err != nil {
-		return
-	}
-	// Append and move on: a receipt that cannot be written must not stop
-	// the application working, and the failure shows in the file.
-	_, _ = p.sink.Write(append(encoded, '\n'))
 }
 
 // noteUsage keeps what a provider said one reply cost, by the model that
@@ -1190,7 +1381,7 @@ func (p *localProxy) relayStreamed(w http.ResponseWriter, resp *http.Response, i
 	// each tool call's arguments. Each is told what kind of text it holds,
 	// because a value restored into arguments has to stay legal JSON.
 	outcome := relayGovernedStream(w, io.TeeReader(resp.Body, sniff), func(context govern.TextContext) *govern.StreamGovernor {
-		return p.engine.NewRestoringStreamGovernor(inbound.Scope, govern.WithTextContext(context))
+		return p.engine.NewRestoringStreamGovernor(inbound.Scope, govern.WithTextContext(context), govern.WithTarget(p.name))
 	}, frame, p.tool)
 	u, metered := sniff.Result()
 	p.noteParsedUsage(sniff.Model(), u, metered)
@@ -1238,12 +1429,12 @@ func (p *localProxy) relayStreamed(w http.ResponseWriter, resp *http.Response, i
 		return
 	}
 	inbound.ReceiptID = id
-	inRes, err := p.engine.Govern(inbound)
+	inRes, inAt, err := p.governAndWrite(inbound)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lyntway proxy: the streamed reply could not be receipted: %v\n", err)
 		return
 	}
-	p.record(inRes, requestLine, receipt.DirectionResponse)
+	p.record(inRes, inAt, requestLine, receipt.DirectionResponse)
 	w.Header().Set("X-Lyntway-Receipt", inRes.Receipt.ID)
 	w.Header().Set("X-Lyntway-Decision", string(inRes.Decision))
 	if frame == frameSSE {

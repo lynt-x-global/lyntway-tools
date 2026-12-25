@@ -10,8 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/lynt-x-global/lyntway-tools/receipt"
 )
 
 // guard is a wrapper, so every test here runs the real thing: a real
@@ -233,8 +236,10 @@ func TestGuardGovernsTheChildsTrafficAndKeepsItsExitCode(t *testing.T) {
 	proxyHome(t)
 	withGuardChild(t, "post")
 	var reached bool
+	var got []byte
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached = true
+		got, _ = io.ReadAll(r.Body)
 		fmt.Fprint(w, `{"content":[{"text":"ok"}]}`)
 	}))
 	defer upstream.Close()
@@ -251,14 +256,16 @@ func TestGuardGovernsTheChildsTrafficAndKeepsItsExitCode(t *testing.T) {
 	if code != 7 {
 		t.Errorf("exit code %d, want the child's 7: a wrapper that eats the exit code breaks every script it is put in front of", code)
 	}
-	if reached {
-		t.Error("the request reached the upstream; it carried one of our own keys and should have been stopped here")
+	// Substituted, not refused (guardPolicy): the request goes on so the
+	// session survives, and the model never sees the key.
+	if !reached {
+		t.Fatal("the request never reached the upstream; guard substitutes a key rather than ending the session")
+	}
+	if strings.Contains(string(got), testLyntwayKey) {
+		t.Errorf("the key reached the upstream: %s", got)
 	}
 	if !strings.Contains(out, "secret.lyntway_key") {
-		t.Errorf("the summary does not name what was withheld:\n%s", out)
-	}
-	if !strings.Contains(out, "stopped request") {
-		t.Errorf("the summary does not say the request was stopped:\n%s", out)
+		t.Errorf("the summary does not name what was replaced:\n%s", out)
 	}
 }
 
@@ -651,5 +658,119 @@ func TestAReplyWithNoFigureIsUnmeteredRatherThanZero(t *testing.T) {
 	}
 	if unmetered != 1 {
 		t.Errorf("unmetered=%d, want 1", unmetered)
+	}
+}
+
+// A substituted value went to the provider; a stopped one did not. The
+// summary once counted both as "withheld", so a session in which every
+// prompt left — changed — read as one in which nothing did. The seam is
+// the summary itself, because that is the sentence somebody acts on.
+func TestTheSummarySeparatesWhatWasNotSentFromWhatWasSentChanged(t *testing.T) {
+	notice := func(d receipt.Decision, class string) guardNotice {
+		return guardNotice{
+			Route: "anthropic", Direction: receipt.DirectionRequest, Decision: d,
+			Receipt:  "r-" + string(d),
+			Findings: []receipt.Finding{{Class: class, Count: 1, Decision: d}},
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		saves []guardNotice
+		want  []string
+		never []string
+	}{
+		{
+			name:  "substituted only",
+			saves: []guardNotice{notice(receipt.DecisionTokenize, "pci.card_number"), notice(receipt.DecisionRedact, "pii.email")},
+			want:  []string{"replaced  2 messages, sent with values substituted"},
+			never: []string{"withheld  ", "not sent"},
+		},
+		{
+			name:  "stopped and held only",
+			saves: []guardNotice{notice(receipt.DecisionBlock, "secret.lyntway_key"), notice(receipt.DecisionRequireApproval, "secret.aws_key")},
+			want:  []string{"withheld  2 messages, not sent"},
+			never: []string{"replaced  "},
+		},
+		{
+			name: "both",
+			saves: []guardNotice{
+				notice(receipt.DecisionBlock, "secret.lyntway_key"),
+				notice(receipt.DecisionTokenize, "pci.card_number"),
+				notice(receipt.DecisionTokenize, "pii.email"),
+			},
+			want: []string{"withheld  1 message, not sent", "replaced  2 messages, sent with values substituted"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := &guardSession{
+				messages: 5, byRoute: map[string]int{"anthropic": 5},
+				saves: c.saves,
+			}
+			var out bytes.Buffer
+			guardSummary(&out, g, "claude", 0, []*guardRoute{{name: "anthropic"}}, "", priceBook{})
+			for _, w := range c.want {
+				if !strings.Contains(out.String(), w) {
+					t.Errorf("summary lacks %q:\n%s", w, out.String())
+				}
+			}
+			for _, n := range c.never {
+				if strings.Contains(out.String(), n) {
+					t.Errorf("summary says %q, which did not happen:\n%s", n, out.String())
+				}
+			}
+		})
+	}
+}
+
+// The audit's case: the agent read a key with a tool, and every turn after
+// resends it. With guard's policy each turn goes on, the model never sees
+// the key, and a reply quoting the substitute gets the real key back — so
+// an agent asked to edit that .env writes the value it read.
+func TestAKeyReadByAToolIsSubstitutedOnEveryTurnNotRefused(t *testing.T) {
+	proxyHome(t)
+	var seen []string
+	var replyWith string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seen = append(seen, string(b))
+		fmt.Fprintf(w, `{"content":[{"type":"text","text":%q}]}`, replyWith)
+	}))
+	defer upstream.Close()
+	base, _ := startProxy(t, upstream.URL, proxyOptions{Name: "anthropic", Report: false, policy: guardPolicy()})
+
+	history := `{"role":"user","content":"set up the deploy"},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read","input":{"path":".env"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"LYNTWAY_KEY=` + testLyntwayKey + `"}]}`
+	var sub string
+	for turn := 1; turn <= 3; turn++ {
+		resp, err := http.Post(base+"/v1/messages", "application/json",
+			strings.NewReader(`{"model":"m","messages":[`+history+`,{"role":"user","content":"turn `+strconv.Itoa(turn)+`"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("turn %d: status %d — the session was ended: %s", turn, resp.StatusCode, body)
+		}
+		last := seen[len(seen)-1]
+		if strings.Contains(last, testLyntwayKey) {
+			t.Fatalf("turn %d: the key reached the model", turn)
+		}
+		if turn == 1 {
+			i := strings.Index(last, "LYNTWAY_KEY=")
+			if i < 0 {
+				t.Fatalf("the tool result vanished: %s", last)
+			}
+			sub = strings.SplitN(last[i+len("LYNTWAY_KEY="):], `"`, 2)[0]
+			if sub == "" || sub == testLyntwayKey {
+				t.Fatalf("no substitute: %q", sub)
+			}
+			// Next turn's model quotes the substitute back.
+			replyWith = "write LYNTWAY_KEY=" + sub + " to .env"
+		}
+		if turn >= 2 && !strings.Contains(string(body), testLyntwayKey) {
+			t.Errorf("turn %d: the reply's substitute was not put back: %s", turn, body)
+		}
 	}
 }

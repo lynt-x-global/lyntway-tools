@@ -324,7 +324,7 @@ func (e *Engine) NewStreamGovernor(scope *tokenize.Scope, opts ...StreamOption) 
 		engine:   e,
 		scope:    scope,
 		ruleset:  e.ruleset,
-		policy:   e.policy,
+		policy:   e.policy.Load(),
 		findings: make(map[detect.Class]*streamFinding),
 		frozenAt: -1,
 	}

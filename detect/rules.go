@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -12,7 +13,7 @@ import (
 // Bump it on ANY change to rule content. The digest will change regardless
 // and would expose an unbumped edit, but a stale version string makes a
 // receipt harder to interpret for anyone reading it later.
-const RulesetVersion = "core-2026.12.16h"
+const RulesetVersion = "core-2026.12.25a"
 
 // Classes detected by the default ruleset.
 const (
@@ -775,9 +776,20 @@ func defaultRules() []Rule {
 			// and it went through untouched while the spaced form was
 			// caught. The guards above still hold — a hyphen before the
 			// number, or another group after it, rejects the match.
-			Pattern:    regexp.MustCompile(`(?:^|[^\w+\-])(?P<target>[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4})(?P<reject>[ -]\d+)?\b`),
+			//
+			// A group of digits BEFORE it rejects the match as well. Only the
+			// group after was refused, so the last twelve digits of a spaced
+			// card number ("1234 [5678 1234 5678]") and of a spaced IBAN
+			// ("ES91 0049 1022 [9421 1002 3456]") passed Verhoeff one time in
+			// ten and were reported as Aadhaar numbers — found on Gretel's
+			// independent corpus (bench/pii), 16 times in 5,594 documents.
+			// RE2 has no lookbehind, so the digit and separator before the
+			// number are matched as a second "reject" group. The price is a
+			// real Aadhaar number written straight after another number
+			// ("No. 12 2345 6789 0124"), which is refused too.
+			Pattern:    regexp.MustCompile(`(?:^|(?P<reject>\d[ -])|[^\w+\-])(?P<target>[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4})(?P<reject>[ -]\d+)?\b`),
 			Confidence: ConfidenceExact,
-			Validate:   validVerhoeff,
+			Validate:   validAadhaar,
 			Priority:   75,
 		},
 
@@ -981,9 +993,20 @@ func defaultRules() []Rule {
 			// The second reject group is a port: user@host:5432 is the end
 			// of a connection string whose scheme is on another line, not
 			// an address anybody can write to.
-			ID:         "email",
-			Class:      ClassEmail,
-			Pattern:    regexp.MustCompile(`(?P<reject>:/{2}[^\s/@]*)?\b([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})\b(?P<reject>:\d)?`),
+			ID:    "email",
+			Class: ClassEmail,
+			//
+			// Letters are any script's, as RFC 6531 allows. ASCII only, an
+			// address with an accent before the "@" was matched from the
+			// accent onward — "expé[diteur@transatlantique.fr]" — and a
+			// substitution would have left "expé" in the clear beside a
+			// dummy. Found on Gretel's independent corpus (bench/pii). The
+			// leading \b went with it: Go's \b knows only ASCII word
+			// characters, so it put a boundary inside "expéditeur". The
+			// start is now explicit — the beginning, the scheme of a URL
+			// (refused, as above), or a character no address contains — and
+			// the reported span is the address alone.
+			Pattern:    regexp.MustCompile(`(?:(?P<reject>:/{2}[^\s/@]*)|^|[^\p{L}\p{M}\p{N}._%+\-])(?P<target>[\p{L}\p{M}\p{N}._%+\-]+@[\p{L}\p{M}\p{N}.\-]+\.\p{L}{2,})\b(?P<reject>:\d)?`),
 			Confidence: ConfidenceExact,
 			Validate:   notAMachineIdentity,
 			Prefilter:  []string{"@"},
@@ -1252,6 +1275,31 @@ func defaultRules() []Rule {
 			// person, and are exactly where it should be reported.
 			Pattern:    regexp.MustCompile(`(?P<reject>:/{2}[^\s/]*?)?\b((?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\b`),
 			Confidence: ConfidenceLow,
+			Priority:   30,
+		},
+		{
+			ID:    "ipv6",
+			Class: ClassIPv4,
+			// The same class and the same low confidence as IPv4, for the
+			// same reason: an address is personal data only in context.
+			// There was no IPv6 rule at all until 25 Dec 2026 — 0 of 134
+			// labelled addresses on Gretel's independent corpus
+			// (bench/pii) — so a log line naming a client by its v6
+			// address went out with nothing on the receipt.
+			//
+			// The pattern only gathers a run of hex digits and colons; the
+			// standard library decides whether it is an address. A clock
+			// time (12:30:45), a MAC address, a C++ scope (std::string) and
+			// a bare "::" all fail netip.ParseAddr or the checks after it,
+			// which is cheaper to trust than a regular expression for the
+			// eight ways an IPv6 address can be compressed. The authority of
+			// a URL is refused, as for IPv4, and so is a run that carries on
+			// into a dot and a digit (the v4 tail of ::ffff:192.0.2.1, which
+			// the IPv4 rule reports) or into another word character.
+			Pattern:    regexp.MustCompile(`(?:(?P<reject>:/{2}\[?)|^|[^\w:.\[])(?P<target>[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[\w.-]+)?)(?P<reject>\.\d|\w)?`),
+			Confidence: ConfidenceLow,
+			Validate:   validIPv6,
+			Prefilter:  []string{":"},
 			Priority:   30,
 		},
 
@@ -1626,6 +1674,74 @@ func VerhoeffCheckDigit(body string) (digit int, ok bool) {
 
 // verhoeffInverse is the multiplicative inverse in the dihedral group D5.
 var verhoeffInverse = [10]int{0, 4, 3, 2, 1, 5, 6, 7, 8, 9}
+
+// validIPv6 accepts an IPv6 address written with at least one non-zero
+// hex digit and three groups' worth of colons or a "::". IPv4 addresses
+// and IPv4-mapped forms are left to the IPv4 rule, which already reports
+// them.
+func validIPv6(s string) bool {
+	if strings.Count(s, ":") < 2 || strings.Trim(s, ":0") == "" {
+		return false
+	}
+	// "a::b" parses, and nobody writes an address that way; prose and code
+	// do ("a::b", "dead::beef" is the price). Two groups with something in
+	// them and five hex digits in all keeps fe80::1 and drops those.
+	addr, _, _ := strings.Cut(s, "%")
+	groups, digits := 0, 0
+	for _, g := range strings.Split(addr, ":") {
+		if g != "" {
+			groups++
+			digits += len(g)
+		}
+	}
+	if groups < 2 || digits < 5 {
+		return false
+	}
+	if !strings.Contains(s, "::") && strings.Count(s, ":") != 7 {
+		// Uncompressed, an address has exactly eight groups. Fewer is a
+		// time or a MAC address, never an address.
+		return false
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return false
+	}
+	return true
+}
+
+// validAadhaar is the Verhoeff check, less a twelve-digit run written
+// without separators that reads as a timestamp, YYYYMMDDhhmm.
+//
+// EDI and SWIFT messages are full of those ("DTM+137:202101010000"), they
+// begin with 2 as an Aadhaar number may, and one in ten passes Verhoeff:
+// 11 of them were reported as Aadhaar numbers on Gretel's independent
+// corpus (bench/pii) once the longer-number cases were fixed. A real
+// Aadhaar number that is also a valid date and time from 2000 to 2039,
+// written unspaced, is the price — a vanishing fraction of them.
+func validAadhaar(s string) bool {
+	if !validVerhoeff(s) {
+		return false
+	}
+	if len(s) == 12 && strings.Trim(s, "0123456789") == "" && looksLikeTimestamp(s) {
+		return false
+	}
+	return true
+}
+
+// looksLikeTimestamp reports twelve digits that are a date and time from
+// 2000 to 2039: YYYYMMDDhhmm.
+func looksLikeTimestamp(d string) bool {
+	n := func(a, b int) int {
+		v := 0
+		for _, c := range d[a:b] {
+			v = v*10 + int(c-'0')
+		}
+		return v
+	}
+	year, month, day, hour, minute := n(0, 4), n(4, 6), n(6, 8), n(8, 10), n(10, 12)
+	return year >= 2000 && year <= 2039 && month >= 1 && month <= 12 &&
+		day >= 1 && day <= 31 && hour <= 23 && minute <= 59
+}
 
 func validVerhoeff(s string) bool {
 	var digits []int

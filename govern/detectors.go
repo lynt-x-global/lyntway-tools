@@ -88,6 +88,7 @@ func (e *Engine) Detectors() []Detector {
 		a.rules = append(a.rules, r.ID)
 	}
 
+	policy := e.policy.Load()
 	out := make([]Detector, 0, len(byClass))
 	for class, a := range byClass {
 		sort.Strings(a.rules)
@@ -98,11 +99,11 @@ func (e *Engine) Detectors() []Detector {
 			Family:     family,
 			Category:   detect.Category(class),
 			Confidence: uint8(a.best),
-			Decision:   string(e.policy.Decide(class, a.best)),
+			Decision:   string(policy.Decide(class, a.best)),
 			Validated:  a.validated,
 			Rules:      a.rules,
 		}
-		if weak := e.policy.Decide(class, a.worst); a.worst != a.best && weak != receipt.Decision(d.Decision) {
+		if weak := policy.Decide(class, a.worst); a.worst != a.best && weak != receipt.Decision(d.Decision) {
 			d.WeakConfidence, d.WeakDecision = uint8(a.worst), string(weak)
 		}
 		out = append(out, d)
@@ -113,7 +114,8 @@ func (e *Engine) Detectors() []Detector {
 
 // PolicyIdentity names the policy deciding what happens to findings.
 func (e *Engine) PolicyIdentity() (id, version string) {
-	return e.policy.ID, e.policy.Version
+	p := e.policy.Load()
+	return p.ID, p.Version
 }
 
 // RulesetIdentity names the ruleset doing the finding.

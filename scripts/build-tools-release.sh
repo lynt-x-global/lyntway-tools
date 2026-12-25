@@ -220,11 +220,35 @@ build() {
     # exits non-zero for a submission Apple judged Invalid has not been
     # established here, and signing.json must not say "notarized" on the
     # strength of a tool that may have returned 0 on a refusal.
-    local verdict status id
+    #
+    # Submit and wait are separate calls, and the wait has a limit. The first
+    # signed run (v0.14.1-rc.4, 24 Dec 2026) sat in `submit --wait` for the
+    # whole six-hour job limit and was cancelled having printed nothing — not
+    # even whether the upload reached Apple, because `--wait` reports the
+    # submission id only when it returns. Printing the id first means a stuck
+    # run can be looked up with `notarytool info <id>` from anywhere, and the
+    # timeout turns six silent hours into a failure that names the submission.
+    local verdict status id timeout="${LYNTWAY_NOTARY_TIMEOUT:-45m}"
     verdict=$(xcrun notarytool submit "$notz" --keychain-profile "$NOTARY_PROFILE" \
-      ${kcargs[@]+"${kcargs[@]}"} --wait --output-format json)
-    status=$(printf '%s' "$verdict" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+      ${kcargs[@]+"${kcargs[@]}"} --output-format json)
     id=$(printf '%s' "$verdict" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
+    if [ -z "$id" ]; then
+      echo "notarytool submitted $goos/$goarch but returned no submission id: $verdict" >&2
+      exit 1
+    fi
+    echo "  submitted $goos/$goarch to Apple: submission $id (waiting up to $timeout)"
+    # wait's own exit status is not trusted either way — a timeout and a
+    # refusal both end it — so the verdict comes from info afterwards.
+    xcrun notarytool wait "$id" --keychain-profile "$NOTARY_PROFILE" \
+      ${kcargs[@]+"${kcargs[@]}"} --timeout "$timeout" >/dev/null 2>&1 || true
+    verdict=$(xcrun notarytool info "$id" --keychain-profile "$NOTARY_PROFILE" \
+      ${kcargs[@]+"${kcargs[@]}"} --output-format json)
+    status=$(printf '%s' "$verdict" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+    if [ "$status" = "In Progress" ]; then
+      echo "Apple had not answered for $goos/$goarch within $timeout (submission $id, still In Progress)." >&2
+      echo "Nothing is wrong with the binary yet; re-run once 'xcrun notarytool info $id' says Accepted." >&2
+      exit 1
+    fi
     if [ "$status" != "Accepted" ]; then
       echo "notarisation of $goos/$goarch was not accepted: status '$status' (submission $id)" >&2
       [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" ${kcargs[@]+"${kcargs[@]}"} >&2 || true

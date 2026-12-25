@@ -352,6 +352,11 @@ jobs:
       # signature is removed (docs/VERIFYING.md, "When the binaries are
       # code-signed"), here in the step that follows the signature check.
       - name: Build, signed
+        # Two notarisations at up to 45 minutes each, plus Windows signing and
+        # the builds. The script's own limit covers waiting on Apple's verdict;
+        # this one covers an upload or a signing call that never returns,
+        # which the first signed run showed is otherwise six silent hours.
+        timeout-minutes: 120
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           MACOS_SIGNING: ${{ needs.plan.outputs.macos }}

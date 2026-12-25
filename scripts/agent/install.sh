@@ -219,7 +219,13 @@ install_on_device() {
       codesign --verify --strict "$work/lyntway-agent" >/dev/null 2>&1 \
         || fail "$API_BASE says this agent is signed and its signature does not verify on this machine; refusing to install"
       local authority
-      authority=$(codesign -dv "$work/lyntway-agent" 2>&1 | awk -F'=' '/^Authority=/ { print $2; exit }')
+      # -dvv: codesign prints Authority= only from verbosity 2, so -dv
+      # left this line saying "signature verified" without naming who.
+      # Read whole before awk, which leaves at the first match: piped,
+      # codesign would take SIGPIPE and pipefail would end the install.
+      local cs
+      cs=$(codesign -dvv "$work/lyntway-agent" 2>&1 || true)
+      authority=$(awk -F'=' '/^Authority=/ { print $2; exit }' <<< "$cs")
       ok "signature verified${authority:+: $authority}"
       # Gatekeeper's own answer, which is a different question from
       # "is it signed": it also asks Apple whether the notarisation ticket

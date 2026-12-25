@@ -2,7 +2,7 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
-## [0.15.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.15.0) — RELEASE-DATE
+## [0.15.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.15.0) — 2026-12-25
 
 The first release with code-signed binaries, and the first with the Community Edition in this repository. Three behaviours change on upgrade; they are listed first.
 

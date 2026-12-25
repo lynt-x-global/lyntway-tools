@@ -215,6 +215,27 @@ func (s *fileChainStore) LoadChain(chainID string) (uint64, string, bool, error)
 	return pos.NextSeq, pos.Head, true, nil
 }
 
+// LockChain reads the chain's position from the file at the moment a
+// receipt is placed, rather than what this process last believed.
+//
+// Two shims on one receipts file each kept their own idea of a chain's
+// head, so the second to start forked the first: 62 receipts from two
+// shims on 25 Dec 2026 and lyntway-verify said the sequence was not
+// continuous. The cross-process exclusion is the governor's lock, held
+// across this call and the receipt's append (governor.issue); this only
+// makes the engine read under it.
+func (s *fileChainStore) LockChain(chainID string, place func(nextSeq uint64, head string, found bool) (uint64, string, error)) error {
+	nextSeq, head, found, err := s.LoadChain(chainID)
+	if err != nil {
+		return err
+	}
+	n, h, err := place(nextSeq, head, found)
+	if err != nil {
+		return err
+	}
+	return s.SaveChain(chainID, n, h)
+}
+
 func (s *fileChainStore) SaveChain(chainID string, nextSeq uint64, head string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

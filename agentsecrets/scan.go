@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -258,6 +259,9 @@ func ScanWith(sources []Source, rules *detect.Ruleset, opts ScanOptions) Result 
 			if d.IsDir() || !d.Type().IsRegular() {
 				return nil
 			}
+			if !src.includes(path) {
+				return nil
+			}
 			var mod time.Time
 			if opts.MostRecentFirst {
 				if fi, err := d.Info(); err == nil {
@@ -332,6 +336,32 @@ func ScanWith(sources []Source, rules *detect.Ruleset, opts ScanOptions) Result 
 		return a.Line < b.Line
 	})
 	return res
+}
+
+// includes reports whether a file found walking src.Path is one src means.
+//
+// path.Match and not filepath.Match: the patterns are written with "/",
+// and on Windows filepath.Match lets "*" run across a "/" because only "\"
+// is a separator there.
+func (src Source) includes(file string) bool {
+	if len(src.Include) == 0 {
+		return true
+	}
+	rel, err := filepath.Rel(src.Path, file)
+	if err != nil {
+		return false
+	}
+	rel = filepath.ToSlash(rel)
+	for _, p := range src.Include {
+		target := rel
+		if !strings.Contains(p, "/") {
+			target = path.Base(rel)
+		}
+		if ok, _ := path.Match(p, target); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // scanOne reads and scans a single file. Pure, so the workers above need

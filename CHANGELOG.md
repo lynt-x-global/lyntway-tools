@@ -2,6 +2,47 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
+## [0.15.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.15.0) — 2026-12-25
+
+The first release with code-signed binaries, and the first with the Community Edition in this repository. Three behaviours change on upgrade; they are listed first.
+
+**Changed behaviour**
+
+- `lyntway guard` now substitutes a credential instead of refusing the request. A coding agent resends its whole conversation every turn, so once it had read a key from a file every later request was refused and the session was over. The model still never sees the key; a reply that quotes the substitute gets the real value back. Its policy is `pack.core.guard`. The prompt hook still stops a key you type, and `lyntway proxy` keeps the default policy.
+- `lyntway-mcp` puts real values back into what the agent sends a server on this machine, so a tool asked to look up a substitute can act on it; the message is recorded, not changed, and anything the policy refuses is still refused. A bridge to a remote server (`mcp-remote`, `supergateway`, `mcp-proxy`) only ever sees substitutes. `-restore auto|on|off` overrides it.
+- Wrapped MCP entries now carry `-chain <server name>` before `--`, so each server has its own receipt chain. `lyntway undo` unwraps both the old and the new form.
+
+**Signed binaries**
+
+- macOS binaries are signed with a Developer ID and notarised by Apple; Windows binaries carry an Authenticode signature with an RFC 3161 timestamp, through SSL.com eSigner. `signing.json` names both signers.
+- The signed binaries are compared with the reproducible unsigned build: `releasetool machocmp` and `pecmp` show that under the signature it is the same code. How to check it yourself is in `docs/VERIFYING.md`.
+
+**MCP**
+
+- `lyntway-mcp` governs every message but its envelope, in both directions: results, errors, notifications and requests a server makes of the agent. Before, an error or a log notification carrying personal data reached the agent unread, with no receipt.
+- Two or more shims on one receipts file no longer break each other's chains: they take a file lock across signing and appending, and the chain position is read from the file under it.
+- Claude Code's MCP servers are found where Claude Code keeps them, `~/.claude.json`, including per-project entries, and wrapped by editing only those entries. A project's `.mcp.json` is reported as not routed and never written, because it is shared through the repository. `lyntway undo` now takes the shim back out rather than restoring a backup, so nothing Claude Code saved since is lost.
+
+**Coding agents**
+
+- `lyntway history` reads Codex session transcripts, Cline and Roo Code task histories, Continue sessions and `config.yaml`, opencode's storage and VS Code Copilot chat sessions.
+- `lyntway status`, signed in or not, says whether the guard shell functions are in effect and, for each editor on the machine, whether the prompt hook is installed, missing, or pointing at a binary that is gone.
+- `lyntway hook install --codex` (Codex `UserPromptSubmit`; Codex asks you to trust it under `/hooks` before it runs) and `--gemini` (Gemini CLI `BeforeAgent`).
+- `lyntway guard -- gemini` refuses up front and says why: this release's local proxy cannot read Gemini's streamed replies, so a route would refuse every one.
+- The end-of-session summary separates what was withheld (not sent) from what was sent with values substituted.
+
+**Detection** (ruleset `core-2026.12.25a`)
+
+- IPv6 addresses are detected, decided by the standard library's parser rather than a pattern.
+- An email address with letters outside ASCII is reported whole; before, `expéditeur@…` was reported from the accent onward.
+- An Aadhaar-shaped run of digits is no longer reported inside a longer spaced number (a card number's or an IBAN's tail) or on a YYYYMMDDhhmm timestamp.
+- `bench/pii` scores the rules on a corpus nobody here labelled, Gretel's synthetic finance PII set: `go run ./bench/pii -fetch`, then `go run ./bench/pii`. The report says which of the changes above it prompted.
+
+**Gateways and the Community Edition**
+
+- `lyntway up` runs the Community Edition gateway from this repository, Apache-2.0.
+- The `/v1/guardrail` webhook reads the check Portkey actually sends, and answers a Portkey check with `transformedData` when the policy substitutes, so values are replaced before the model and put back in the reply.
+
 ## [0.14.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.14.0) — 2026-12-23
 
 The binaries do what v0.13.0's did. What changed is how they are built and how anyone can check them.

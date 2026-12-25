@@ -37,6 +37,10 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"HOME", "USERPROFILE"} {
 		os.Setenv(name, home)
 	}
+	// Codex's hook file follows CODEX_HOME rather than HOME, so a
+	// developer who sets it would otherwise have the hook tests write
+	// into their real Codex directory.
+	os.Unsetenv("CODEX_HOME")
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

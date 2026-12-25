@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lynt-x-global/lyntway-tools/detect"
 	"github.com/lynt-x-global/lyntway-tools/receipt"
@@ -49,8 +50,13 @@ type Component struct {
 //
 // Safe for concurrent use.
 type Engine struct {
-	ruleset    *detect.Ruleset
-	policy     *Policy
+	ruleset *detect.Ruleset
+	// policy is swapped whole by SetPolicy and read once per decision, so
+	// a request is decided under one version even while a file reload
+	// replaces it. A pointer read without the atomic would be a data race,
+	// and a torn read here is a receipt naming one policy version while
+	// another decided it.
+	policy     atomic.Pointer[Policy]
 	signer     receipt.Signer
 	components []Component
 	analyzers  []Analyzer
@@ -210,9 +216,8 @@ func New(cfg Config) (*Engine, error) {
 		cfg.AnalyzerBudget = DefaultAnalyzerBudget
 	}
 
-	return &Engine{
+	e := &Engine{
 		ruleset:   cfg.Ruleset,
-		policy:    cfg.Policy,
 		analyzers: cfg.Analyzers,
 
 		analyzerBudget: cfg.AnalyzerBudget,
@@ -224,8 +229,35 @@ func New(cfg Config) (*Engine, error) {
 		onAnalyzerFailure: cfg.OnAnalyzerFailure,
 		chains:            make(map[string]*receipt.ChainBuilder),
 		chainKeys:         make(map[string]string),
-	}, nil
+	}
+	e.policy.Store(cfg.Policy)
+	return e, nil
 }
+
+// SetPolicy replaces the policy every later decision is made under.
+//
+// The Community Edition reloads its policy from a file while requests are
+// in flight. A per-request override does not reach a stream governor or a
+// reply governed whole, both of which read the engine's own policy, so a
+// reload has to replace that one. Otherwise a request and its reply could
+// be decided under two versions, one of them a configuration nobody chose
+// any more.
+//
+// A policy that does not validate is refused and the old one stays: a
+// half-written file must never leave the gateway deciding under nothing.
+func (e *Engine) SetPolicy(p *Policy) error {
+	if p == nil {
+		return errors.New("govern: SetPolicy needs a policy")
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	e.policy.Store(p)
+	return nil
+}
+
+// Policy is the policy in force now.
+func (e *Engine) Policy() *Policy { return e.policy.Load() }
 
 // Request is one action to govern.
 type Request struct {
@@ -551,7 +583,7 @@ func (e *Engine) Govern(req Request) (*Result, error) {
 	// tokenize.Scope.IsSubstitute.
 	spans = withoutSubstitutes(spans, req.Content, req.Scope)
 
-	policy := e.policy
+	policy := e.policy.Load()
 	if req.Policy != nil {
 		policy = req.Policy
 	}

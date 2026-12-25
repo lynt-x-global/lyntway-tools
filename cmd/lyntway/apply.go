@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -347,40 +346,25 @@ func removeFromUserPath(dir string) error {
 }
 
 // removeLyntwayMCPEntry removes the "lyntway" tool server entry from an
-// MCP config file. wrapMCP adds this entry beside the wrapped servers, and
-// undo's backup restore usually takes it out — but when the backup is
-// missing or was taken after the entry was added, it survives.
+// MCP config file. wrapMCP adds this entry beside the wrapped servers and
+// unwrapping leaves it, so undo takes it out here; left behind, it points
+// a client at a binary that may no longer exist.
 func removeLyntwayMCPEntry(path string) (bool, error) {
-	body, err := os.ReadFile(path)
-	if err != nil {
+	changed, err := editJSONFile(path, func(b []byte) ([]byte, error) {
+		start, _, found, err := jsonValueAt(b, "mcpServers")
+		if err != nil || !found || b[start] != '{' {
+			return nil, nil
+		}
+		out, ok, err := deleteJSONMember(b, start, "lyntway")
+		if err != nil || !ok {
+			return nil, nil
+		}
+		return out, nil
+	})
+	if os.IsNotExist(err) {
 		return false, nil
 	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return false, nil
-	}
-	raw, ok := doc["mcpServers"]
-	if !ok {
-		return false, nil
-	}
-	var servers map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &servers); err != nil {
-		return false, nil
-	}
-	if _, has := servers["lyntway"]; !has {
-		return false, nil
-	}
-	delete(servers, "lyntway")
-	encoded, err := json.Marshal(servers)
-	if err != nil {
-		return false, err
-	}
-	doc["mcpServers"] = encoded
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return false, err
-	}
-	return true, os.WriteFile(path, append(out, '\n'), 0o600)
+	return changed, err
 }
 
 // shimPath returns the absolute path to the lyntway-mcp binary.
@@ -419,125 +403,56 @@ func shimPath() string {
 // The original command and arguments are preserved after `--`, so undoing
 // this is a matter of removing the wrapper rather than reconstructing what
 // was there.
+//
+// The file is edited by splicing, never decoded and re-encoded, and
+// replaced atomically; jsonsplice.go says why ~/.claude.json made that
+// necessary.
 func wrapMCP(path string) (changed []string, saved string, err error) {
-	servers, err := mcpServers(path)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(servers) == 0 {
-		return nil, "", nil
-	}
-
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return nil, "", err
 	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(body, &doc); err != nil {
+	shim, self := shimPath(), selfPath()
+	// A dry run first, so a file with nothing to wrap gets no backup and
+	// no write.
+	if _, planned, err := wrapMCPBytes(body, shim, self); err != nil || len(planned) == 0 {
 		return nil, "", err
 	}
-
-	shim := shimPath()
-
-	wrapped := map[string]json.RawMessage{}
-	for name, entry := range servers {
-		if name == "lyntway" {
-			// The lyntway entry is our own remote connection. Wrapping
-			// it through the shim would govern traffic to ourselves,
-			// which is redundant and creates a circular dependency.
-			continue
-		}
-		if alreadyWrapped(entry) {
-			continue
-		}
-		var s struct {
-			Command string            `json:"command"`
-			Args    []string          `json:"args"`
-			Env     map[string]string `json:"env,omitempty"`
-		}
-		if err := json.Unmarshal(entry, &s); err != nil || s.Command == "" {
-			// Left exactly as it was. A server shaped in a way this does
-			// not understand is one to leave alone, not to guess at.
-			continue
-		}
-
-		next := map[string]any{
-			"command": shim,
-			"args":    append([]string{"--"}, append([]string{s.Command}, s.Args...)...),
-		}
-		if len(s.Env) > 0 {
-			next["env"] = s.Env
-		}
-		encoded, err := json.Marshal(next)
-		if err != nil {
-			return nil, "", err
-		}
-		wrapped[name] = encoded
-		changed = append(changed, name)
-	}
-
-	if len(changed) == 0 {
-		return nil, "", nil
-	}
-
-	// Add the lyntway tool server so the agent can call lyntway_migrate,
-	// lyntway_watch, etc. Skipped if a "lyntway" entry already exists.
-	// Only added when we are already writing the file (wrapping at least
-	// one server), so a config with nothing to wrap is left untouched.
-	if _, has := servers["lyntway"]; !has {
-		self := selfPath()
-		if self != "" {
-			entry := map[string]any{
-				"command": self,
-				"args":    []string{"mcp-server"},
-			}
-			if encoded, err := json.Marshal(entry); err == nil {
-				wrapped["lyntway"] = encoded
-				changed = append(changed, "lyntway (tool server)")
-			}
-		}
-	}
-
 	if saved, err = backup(path); err != nil {
 		return nil, "", err
 	}
-	for name, entry := range wrapped {
-		servers[name] = entry
-	}
-	encoded, err := json.Marshal(servers)
+	_, err = editJSONFile(path, func(b []byte) ([]byte, error) {
+		out, ch, err := wrapMCPBytes(b, shim, self)
+		changed = ch
+		return out, err
+	})
 	if err != nil {
-		return nil, "", err
-	}
-	doc["mcpServers"] = encoded
-
-	// Indented, because a person reads this file and a single line of JSON
-	// is a worse config than the one they had.
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, "", err
-	}
-	if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
 		return nil, "", err
 	}
 	return changed, saved, nil
 }
 
-// restore puts back the most recent backup of a file.
-func restore(path string) (bool, error) {
-	matches, err := filepath.Glob(path + ".lyntway-backup-*")
-	if err != nil || len(matches) == 0 {
-		return false, err
-	}
-	// Sorted by name, which sorts by time because the stamp is ordered.
-	newest := matches[len(matches)-1]
-	body, err := os.ReadFile(newest)
+// unwrapMCP takes every server in a config back out of the shim.
+//
+// This replaced restoring the newest backup, which is what undo did for
+// MCP configs until December 2026. For ~/.claude.json a restore is
+// destructive: Claude Code rewrites that file on nearly every run, so a
+// backup from the day of `init` would erase every project, trust decision
+// and setting saved since — the mistake undo once made with shell
+// profiles. Wrapping keeps the original after "--" and touches no other
+// field, so taking it out needs no backup at all. The backups are still
+// written, as the copy a person can reach for by hand.
+func unwrapMCP(path string) ([]string, error) {
+	var changed []string
+	_, err := editJSONFile(path, func(b []byte) ([]byte, error) {
+		out, ch, err := unwrapMCPBytes(b)
+		changed = ch
+		return out, err
+	})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		return false, err
-	}
-	return true, nil
+	return changed, nil
 }
 
 // isPowerShell reports whether this profile is read by PowerShell, which

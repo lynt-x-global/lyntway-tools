@@ -36,6 +36,89 @@ the sample in [examples/](examples/).
 | `lyntway-mcp` | Runs between an agent and an MCP server, and governs tool results on the machine they land on. | No |
 | `lyntway` | Reports what AI software is on a machine, and can point it at a Lyntway service. | Only to record |
 | `lyntway-dbgateway` | Sits in front of PostgreSQL, MySQL or MongoDB and receipts every query. Content never leaves the process. | Yes, to know which databases |
+| `lyntway up` | The Community Edition: a self-hosted gateway for every provider on one port, signing a receipt for each call. | No |
+
+## Run your own gateway: the Community Edition
+
+```bash
+docker run -d --name lyntway -p 127.0.0.1:8080:8080 -v lyntway:/data ghcr.io/lynt-x-global/lyntway
+eval "$(docker run --rm -v lyntway:/data ghcr.io/lynt-x-global/lyntway --print-token)"
+```
+
+In a container the gateway listens on every interface, so it requires a
+token on every request. The second line reads it from the volume, making
+it first if the gateway has not yet. The gateway also prints it once in
+`docker logs`. To choose it yourself, pass `-e LYNTWAY_TOKEN=…` instead.
+
+Point your SDKs at it, and send the token in `X-Lyntway-Token`. Your
+provider key still goes in `Authorization`, where it always goes, and is
+forwarded untouched:
+
+```bash
+export OPENAI_BASE_URL=http://127.0.0.1:8080/v1
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8080/anthropic
+export ANTHROPIC_CUSTOM_HEADERS="X-Lyntway-Token: $LYNTWAY_TOKEN"   # Claude Code
+
+curl -s $OPENAI_BASE_URL/chat/completions -H "X-Lyntway-Token: $LYNTWAY_TOKEN" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Write to jordan.sample@example.com"}]}'
+```
+
+```python
+client = OpenAI(default_headers={"X-Lyntway-Token": os.environ["LYNTWAY_TOKEN"]})      # Anthropic(...) the same
+```
+
+```js
+const client = new OpenAI({ defaultHeaders: { "X-Lyntway-Token": process.env.LYNTWAY_TOKEN } });  // Anthropic the same
+```
+
+With no container, `lyntway up` listens on 127.0.0.1 and needs no token.
+In that mode it answers only to a loopback name, so something reaching it
+as `host.docker.internal` from another container is refused until a token
+is set.
+
+Every request and reply is checked by the rules in `detect/`, and
+substituted, refused or passed under `policy.json`, a plain file reloaded
+when you save it. The provider sees substitutes. Your application gets its
+own values back. Each message gets a signed receipt in a JSONL file you can
+check with nothing of ours running:
+
+```bash
+curl -s -H "Authorization: Bearer $LYNTWAY_TOKEN" http://127.0.0.1:8080/export/ce-openai.jsonl -o ce-openai.jsonl
+curl -s http://127.0.0.1:8080/keys.json -o keys.json
+lyntway-verify -chain -keys keys.json ce-openai.jsonl
+```
+
+(Running `lyntway up` directly, the files are already on disk:
+`lyntway-verify -chain -keys ~/.lyntway/ce/receipts/keys.json ~/.lyntway/ce/receipts/ce-openai.jsonl`.)
+
+The receipts UI is at `http://127.0.0.1:8080/`. LiteLLM's
+`generic_guardrail_api` and Portkey's webhook are answered on the same
+port, at `/beta/litellm_basic_guardrail_api` and `/v1/guardrail`. Prometheus
+metrics are at `/metrics`. Nothing else needs to run: no database, no
+queue, one data directory. Copy-paste setups for SDKs and tools are in
+[examples/ce](examples/ce/).
+
+**Whose key signs.** A Community Edition receipt is signed by a key your
+deployment generated for itself (`selfhosted-…`), and says so. It shows what
+your deployment recorded, and that no receipt was removed from the middle of
+the run you are shown. It cannot show that none was removed from the start or
+the end of it, because nothing outside the deployment holds the chain's head,
+and the signing key sits beside the files: whoever controls the deployment
+can rewrite its history. It shows nothing to someone who does not trust your
+deployment. Receipts signed by a key you did not generate, in the hosted
+service, are what that takes.
+
+| | Community Edition (here, Apache-2.0) | Lyntway hosted / Enterprise |
+|---|---|---|
+| Gateway for OpenAI-, Anthropic- and Ollama-shaped APIs | yes | yes |
+| Detection rules, substitution with reply restore, refusal by policy | yes, the same rules | yes, plus the hosted model tier |
+| Signed receipts | yes, signed by your deployment's own key | yes, signed by a key the customer did not generate |
+| Offline verification | yes, always free | yes |
+| LiteLLM and Portkey guardrail routes | yes | yes |
+| Local receipts UI, export, Prometheus metrics | yes | console |
+| Team features and team history, connectors, evidence push to Vanta / Drata / SIEM, evidence packs | no | yes |
+| Sealed mode, SSO and SCIM, approvals, MSP tenancy, support | no | yes |
 
 ## Install
 

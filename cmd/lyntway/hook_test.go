@@ -117,7 +117,7 @@ func TestHookInstallKeepsWhatWasThereAndUninstallTakesOnlyOurs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	changed, saved, err := writeHook(path, false)
+	changed, saved, err := writeHook(path, claudeHook)
 	if err != nil || !changed {
 		t.Fatalf("install: changed=%v err=%v", changed, err)
 	}
@@ -169,11 +169,11 @@ func TestHookInstallKeepsWhatWasThereAndUninstallTakesOnlyOurs(t *testing.T) {
 		t.Errorf("the file's mode changed to %o", info.Mode().Perm())
 	}
 
-	if changed, _, err := writeHook(path, false); err != nil || changed {
+	if changed, _, err := writeHook(path, claudeHook); err != nil || changed {
 		t.Errorf("a second install should change nothing: changed=%v err=%v", changed, err)
 	}
 
-	removed, err := removeHook(path, false, true)
+	removed, err := removeHook(path, claudeHook, true)
 	if err != nil || !removed {
 		t.Fatalf("uninstall: removed=%v err=%v", removed, err)
 	}
@@ -181,7 +181,7 @@ func TestHookInstallKeepsWhatWasThereAndUninstallTakesOnlyOurs(t *testing.T) {
 	if len(doc.Hooks["UserPromptSubmit"]) != 1 || doc.Hooks["UserPromptSubmit"][0].Hooks[0].Command != "theirs.sh" || len(doc.Hooks["Stop"]) != 1 {
 		t.Errorf("uninstall took the wrong thing: %+v", doc.Hooks)
 	}
-	if removed, _ := removeHook(path, false, true); removed {
+	if removed, _ := removeHook(path, claudeHook, true); removed {
 		t.Error("nothing left to remove")
 	}
 }
@@ -195,7 +195,7 @@ func TestHookInstallCreatesTheFileAndLeavesNoEmptyKeys(t *testing.T) {
 
 	// Cursor, from nothing: the file is created with its version field.
 	path := cursorHooksFile()
-	if _, saved, err := writeHook(path, true); err != nil || saved != "" {
+	if _, saved, err := writeHook(path, cursorHook); err != nil || saved != "" {
 		t.Fatalf("create: saved=%q err=%v", saved, err)
 	}
 	body, _ := os.ReadFile(path)
@@ -213,7 +213,7 @@ func TestHookInstallCreatesTheFileAndLeavesNoEmptyKeys(t *testing.T) {
 	}
 
 	// Removing the only entry leaves no empty "hooks" behind.
-	if removed, err := removeHook(path, true, false); err != nil || !removed {
+	if removed, err := removeHook(path, cursorHook, false); err != nil || !removed {
 		t.Fatal(err)
 	}
 	body, _ = os.ReadFile(path)
@@ -222,10 +222,10 @@ func TestHookInstallCreatesTheFileAndLeavesNoEmptyKeys(t *testing.T) {
 	}
 
 	// undo reaches both editors.
-	if _, _, err := writeHook(claudeHooksFile(), false); err != nil {
+	if _, _, err := writeHook(claudeHooksFile(), claudeHook); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := writeHook(path, true); err != nil {
+	if _, _, err := writeHook(path, cursorHook); err != nil {
 		t.Fatal(err)
 	}
 	out := capture(t, "", func() {
@@ -241,7 +241,7 @@ func TestHookInstallCreatesTheFileAndLeavesNoEmptyKeys(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[1,2]"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := writeHook(path, true); err != nil {
+	if _, _, err := writeHook(path, cursorHook); err != nil {
 		t.Errorf("an array of primitives should be accepted: %v", err)
 	}
 
@@ -249,7 +249,7 @@ func TestHookInstallCreatesTheFileAndLeavesNoEmptyKeys(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`[{"command":"something"}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := writeHook(path, true); err == nil {
+	if _, _, err := writeHook(path, cursorHook); err == nil {
 		t.Error("an array of objects should be refused")
 	}
 }

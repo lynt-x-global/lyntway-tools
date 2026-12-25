@@ -30,8 +30,11 @@ import (
 // why. Nobody may be stopped from working by something we wrote.
 //
 // The function checks for us first and falls through to the real command
-// if we are not there. The worst case is that governance silently stops,
-// which `lyntway status` reports, rather than the tool silently dying.
+// if we are not there. The worst case is that governance silently stops
+// rather than the tool silently dying. `lyntway status` reads the block
+// and says which tools it wraps, and says so when `lyntway` is missing
+// from PATH — the one state in which the fall-through is taken on every
+// run. See guardAliasStatusLine.
 //
 // The inner call names the bare command because guard resolves it with
 // exec.LookPath against PATH — no shell is involved, so the function
@@ -91,6 +94,14 @@ func guardAliasBlock(shell string, tools []string) string {
 // a stable order. Empty when there is nothing to wrap, which is a state
 // and not an error: offering to wrap software somebody does not have
 // reads as a tool that did not look.
+//
+// Two tools were weighed on 25 Dec 2026 and are deliberately not wrapped.
+// Gemini CLI, because guard refuses it (guardUngovernable). opencode,
+// because no environment variable routes it: its providers take a base URL
+// from opencode's own config file (providers.<id>.settings.baseURL,
+// https://opencode.ai/docs/providers/), and its Anthropic and OpenAI
+// providers read only the API key from the environment. A function
+// wrapping it would print a session that governed nothing, every time.
 func guardAliasTools() []string {
 	present := map[string]bool{}
 	h := currentHost(false)
@@ -139,6 +150,70 @@ func stripGuardAliasBlock(body string) (string, bool) {
 	}
 	out := body[:start] + body[end:]
 	return out, true
+}
+
+// guardAliasStatusLine says whether `guard --install` is in effect, for
+// `lyntway status`.
+//
+// Until 25 Dec 2026 status said nothing about it, so the only way to learn
+// the functions had stopped governing was to notice a summary that never
+// printed. The block can be present and still do nothing: each function
+// falls through to the bare tool when `command -v lyntway` fails, which is
+// the right behaviour for a tool somebody needs to start and the wrong
+// thing to call installed. So PATH is checked as this shell sees it, and
+// that state is a cross, not a tick.
+//
+// It cannot see whether the shell it runs in has read the profile since
+// the block was written; it says "new terminals" rather than claim the
+// current one is covered.
+func guardAliasStatusLine(profile string, lookPath func(string) (string, error)) string {
+	const name = "Coding tools run through guard"
+	if profile == "" {
+		return fmt.Sprintf("  · %-46s this shell is not one `guard --install` edits", name)
+	}
+	raw, err := os.ReadFile(profile)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Sprintf("  ? %-46s %s could not be read: %v", name, profile, err)
+	}
+	body := string(raw)
+	if !strings.Contains(body, guardAliasOpen) {
+		return fmt.Sprintf("  · %-46s not installed — `lyntway guard --install`", name)
+	}
+	start := strings.Index(body, guardAliasOpen)
+	end := strings.Index(body[start:], guardAliasClose)
+	if end < 0 {
+		return fmt.Sprintf("  ✗ %-46s the block in %s has no closing marker; it was edited by hand", name, profile)
+	}
+	tools := guardAliasBlockTools(body[start : start+end])
+	if len(tools) == 0 {
+		return fmt.Sprintf("  ✗ %-46s the block in %s wraps no tool", name, profile)
+	}
+	list := strings.Join(tools, ", ")
+	if _, err := lookPath("lyntway"); err != nil {
+		return fmt.Sprintf("  ✗ %-46s %s wrapped in %s, but `lyntway` is not on this shell's PATH,\n"+
+			"      so each one runs ungoverned; put it back on PATH or run `lyntway guard --uninstall`", name, list, profile)
+	}
+	return fmt.Sprintf("  ✓ %-46s %s, from %s (new terminals)", name, list, profile)
+}
+
+// guardAliasBlockTools reads back the function names guardAliasBlock wrote,
+// in any of its three shells' syntax.
+func guardAliasBlockTools(block string) []string {
+	var out []string
+	for _, line := range strings.Split(block, "\n") {
+		line = strings.TrimSpace(line)
+		var name string
+		switch {
+		case strings.HasPrefix(line, "function "):
+			name = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "function "), "{"))
+		case strings.HasSuffix(line, "() {"):
+			name = strings.TrimSuffix(line, "() {")
+		}
+		if name != "" && !strings.ContainsAny(name, " \t") {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // installGuardAlias writes the block after showing it and asking.

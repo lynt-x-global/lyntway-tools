@@ -97,7 +97,7 @@ func TestSubstitutionRewritesValuesAndLeavesKeys(t *testing.T) {
 		t.Fatalf("expected the ruleset to find both addresses, found %d", len(spans))
 	}
 
-	out, err := alter(Request{Content: []byte(body), Scope: scope}, spans, engine.policy)
+	out, err := alter(Request{Content: []byte(body), Scope: scope}, spans, engine.policy.Load())
 	if err != nil {
 		t.Fatalf("alter: %v", err)
 	}

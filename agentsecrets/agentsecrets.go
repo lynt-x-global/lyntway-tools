@@ -113,6 +113,18 @@ type Source struct {
 	// this Kind.
 	Dir bool
 
+	// Include, when set, narrows a directory to the files matching one of
+	// these filepath.Match patterns. A pattern with a "/" is matched
+	// against the slash-separated path below Path, one without against the
+	// file name alone. Empty means every file.
+	//
+	// Needed because some stores share a directory with things that are
+	// not conversations: VS Code's workspaceStorage holds a database and
+	// extension state for every folder ever opened, and only chatSessions
+	// is Copilot's chat. Walking all of it would count files that are not
+	// what Why says they are.
+	Include []string
+
 	// Why is one sentence on what this file is, shown when a finding is
 	// in it. A person who has never heard of ~/.claude/shell-snapshots
 	// cannot judge a finding there without it.

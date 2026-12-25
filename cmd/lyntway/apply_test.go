@@ -132,7 +132,8 @@ func TestWrappingAnMCPServerPreservesWhatItRuns(t *testing.T) {
 	if s.Command != "lyntway-mcp" {
 		t.Errorf("command = %q, want lyntway-mcp", s.Command)
 	}
-	want := []string{"--", "npx", "-y", "@modelcontextprotocol/server-github"}
+	// Each server on its own chain, named as the person named it.
+	want := []string{"-chain", "github", "--", "npx", "-y", "@modelcontextprotocol/server-github"}
 	if strings.Join(s.Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args = %v, want %v", s.Args, want)
 	}
@@ -212,8 +213,10 @@ func TestTheLyntwayEntryIsPreservedNotWrapped(t *testing.T) {
 	}
 }
 
-// Claude Code keeps its MCP servers in ~/.claude/settings.json with the same
-// mcpServers structure. Wrapping must work the same way it does for Desktop.
+// A config that keeps other settings beside its servers keeps them. (This
+// test once claimed ~/.claude/settings.json was where Claude Code keeps its
+// servers; it is not — see claudejson_test.go — but the property holds for
+// any file.)
 func TestWrappingClaudeCodeSettingsWorks(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

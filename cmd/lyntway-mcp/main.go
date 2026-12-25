@@ -17,7 +17,13 @@
 //
 // The agent is pointed at this command instead of the server, and this
 // command spawns the server. Every JSON-RPC message in both directions
-// passes through, and the parts that carry data are governed.
+// passes through, and everything in it but the envelope (jsonrpc, id,
+// method) is governed: results, errors, notifications, and requests the
+// server makes of the agent. Until 25 Dec 2026 only tool results and
+// tool-call arguments were, so an error quoting a customer record or a
+// log notification carrying one reached the agent unread with no receipt
+// — the gap the gateway's MCP relay closed on 14 Dec 2026 and this shim
+// never got.
 //
 //	{"mcpServers": {"github": {
 //	  "command": "lyntway-mcp",
@@ -80,6 +86,12 @@ Flags:
                    the key that verifies them is published beside it as
                    FILE-keys.json, for lyntway-verify -keys
   -chain NAME      receipt chain for this server (default: the command name)
+  -restore MODE    auto (default), on or off. On, a substitute the agent
+                   sends back to the server is replaced by the real value
+                   first, so a local tool can act on it; off, the server
+                   only ever sees substitutes. auto is on, except for a
+                   bridge to a remote server (mcp-remote and the like),
+                   where the real value would leave the machine
   -quiet           do not report what was governed on stderr
   -h, -help        show this message
 
@@ -104,6 +116,7 @@ func run() int {
 	fs.SetOutput(io.Discard)
 	receiptsPath := fs.String("receipts", "", "where to append receipts")
 	chain := fs.String("chain", "", "receipt chain name")
+	restore := fs.String("restore", "auto", "put real values back in what the agent sends the server: auto, on or off")
 	quiet := fs.Bool("quiet", false, "suppress the summary on stderr")
 	help := fs.Bool("help", false, "show usage")
 	fs.BoolVar(help, "h", false, "show usage")
@@ -130,6 +143,17 @@ func run() int {
 	g, err := newGovernor(*receiptsPath, orDefault(*chain, command[0]))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lyntway-mcp: %v\n", err)
+		return 2
+	}
+	switch *restore {
+	case "on":
+		g.restore = true
+	case "off":
+		g.restore = false
+	case "auto":
+		g.restore = !remoteBridge(command)
+	default:
+		fmt.Fprintf(os.Stderr, "lyntway-mcp: -restore must be auto, on or off\n\n%s", usage)
 		return 2
 	}
 	defer g.close()
@@ -395,6 +419,16 @@ type governor struct {
 
 	sink *os.File
 
+	// lock is held across signing a receipt and appending it, so two shims
+	// writing the same receipts file — Cursor and Claude Code start every
+	// configured server at once — neither fork a chain nor interleave
+	// receipts out of sequence. nil when no file is written.
+	lock *os.File
+
+	// restore puts substitutes back into what the agent sends the server.
+	// See -restore.
+	restore bool
+
 	// reporter sends classes and counts to the account, never content.
 	// nil when this machine is not signed in, which is an ordinary state.
 	reporter *reporter
@@ -463,12 +497,20 @@ func newGovernor(receiptsPath, chain string) (*governor, error) {
 	if err != nil {
 		return nil, err
 	}
+	var lock *os.File
+	if receiptsPath != "" {
+		lock, err = os.OpenFile(besideReceipts(receiptsPath, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("opening the receipt lock: %w", err)
+		}
+	}
 
 	return &governor{
 		engine:   engine,
 		scope:    scope,
 		chain:    "mcp/" + sanitise(chain),
 		sink:     sink,
+		lock:     lock,
 		server:   sanitise(chain),
 		reporter: newReporter(),
 		findings: make(map[detect.Class]int),
@@ -482,6 +524,9 @@ func (g *governor) close() {
 	g.reporter.close()
 	if g.sink != nil {
 		g.sink.Close()
+	}
+	if g.lock != nil {
+		g.lock.Close()
 	}
 }
 
@@ -531,12 +576,35 @@ func (g *governor) correlate(m jsonRPC, dir direction) string {
 	return "unmatched-response"
 }
 
+// protocolOnly are requests from the agent that carry nothing but protocol:
+// a handshake, a listing, a ping. Governing them would put a receipt on the
+// chain for every keep-alive and say nothing anybody needs to know.
+var protocolOnly = map[string]bool{
+	"initialize": true, "ping": true, "notifications/initialized": true,
+	"notifications/cancelled": true, "notifications/progress": true,
+	"tools/list": true, "prompts/list": true, "resources/list": true,
+	"resources/templates/list": true, "logging/setLevel": true,
+	"notifications/roots/list_changed": true,
+}
+
+// envelopeMember is the protocol's own: left exactly as it arrived, or no
+// client could match a reply to its request.
+func envelopeMember(k string) bool { return k == "jsonrpc" || k == "id" || k == "method" }
+
 // govern inspects a message and returns what should be forwarded.
 //
-// Only the parts that carry data are governed. Handshakes, capability
-// listings and identifiers are protocol, and rewriting them would break the
-// conversation for no benefit — a tokenised method name is not safer, only
-// broken.
+// Everything but the envelope is governed, as one document: params,
+// result, error, and any member the protocol adds later. The gateway's
+// relay learned the hard way that reading members by name is an
+// allowlist with the defect one level up — a member under any other name
+// goes out unread under a receipt that says full.
+//
+// Towards the agent, values are substituted: the agent is about to put
+// this in a prompt to a model. Towards the server, when restoring, the
+// substitutes the agent echoes back are replaced by the real values first
+// and the message is inspected, not changed: the server is a tool on this
+// machine acting for the person, and a database lookup by a substitute
+// finds nothing. Refusals still refuse in both directions.
 func (g *governor) govern(message []byte, dir direction) ([]byte, error) {
 	var envelope jsonRPC
 	if err := json.Unmarshal(message, &envelope); err != nil {
@@ -545,29 +613,59 @@ func (g *governor) govern(message []byte, dir direction) ([]byte, error) {
 		// and refusing everything unfamiliar would break the server.
 		return message, nil
 	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(message, &members); err != nil {
+		// A batch or a bare value: valid JSON, not a single message.
+		return message, nil
+	}
+	if _, ok := members["jsonrpc"]; !ok {
+		// JSON, but not JSON-RPC: no agent acts on it, so it is forwarded
+		// as it came, as it always was.
+		return message, nil
+	}
 
 	// Every message is correlated, governed or not, so a reply to an
 	// ungoverned request still clears its entry.
 	method := g.correlate(envelope, dir)
 
-	var payload []byte
-	switch {
-	case dir == directionToAgent && len(envelope.Result) > 0:
-		payload = envelope.Result
-	case dir == directionToServer && envelope.Method == "tools/call":
-		payload = envelope.Params
-	default:
+	if method == "" {
+		method = "unnamed-message"
+	}
+	if dir == directionToServer && protocolOnly[envelope.Method] {
 		return message, nil
+	}
+	body := map[string]json.RawMessage{}
+	for k, v := range members {
+		if !envelopeMember(k) {
+			body[k] = v
+		}
+	}
+	if emptyBody(body) {
+		return message, nil
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+
+	inspect := false
+	if dir == directionToServer && g.restore {
+		restored, err := govern.RestoreReply(g.scope, payload)
+		if err != nil {
+			return nil, fmt.Errorf("restoring substitutes for the server: %w", err)
+		}
+		payload, inspect = restored, true
 	}
 
 	id, err := newReceiptID()
 	if err != nil {
 		return nil, err
 	}
-	res, err := g.engine.Govern(govern.Request{
+	res, err := g.issue(govern.Request{
 		ChainID:   g.chain,
 		ReceiptID: id,
 		Content:   payload,
+		Inspect:   inspect,
 		Action: receipt.Action{
 			Surface:   receipt.SurfaceMCP,
 			Direction: directionOf(dir),
@@ -593,8 +691,6 @@ func (g *governor) govern(message []byte, dir direction) ([]byte, error) {
 		fmt.Fprintf(os.Stderr, "lyntway-mcp: %s\n", res.Warning)
 	}
 
-	g.record(res)
-
 	if res.Content == nil {
 		// Refused. The message never reaches the other side; the relay
 		// answers the agent with this, so it is told rather than left
@@ -602,18 +698,76 @@ func (g *governor) govern(message []byte, dir direction) ([]byte, error) {
 		return nil, &refusal{receiptID: res.Receipt.ID, decision: res.Decision}
 	}
 
-	// Substituted content goes back into the envelope it came from, so the
-	// rest of the message — identifiers, protocol fields — is untouched.
-	var envelopeMap map[string]json.RawMessage
-	if err := json.Unmarshal(message, &envelopeMap); err != nil {
+	// Governed content goes back into the envelope it came from, so the
+	// identifiers and protocol fields are untouched.
+	var governed map[string]json.RawMessage
+	if err := json.Unmarshal(res.Content, &governed); err != nil {
+		// Substitution must leave a JSON object with the same members.
+		// Releasing the original instead would put a value in the clear
+		// under a receipt that says it was replaced.
+		return nil, fmt.Errorf("the governed message is no longer JSON: %w", err)
+	}
+	for k := range body {
+		v, ok := governed[k]
+		if !ok {
+			return nil, fmt.Errorf("the governed message lost its %q member", k)
+		}
+		members[k] = v
+	}
+	return json.Marshal(members)
+}
+
+// emptyBody reports a message whose members carry nothing: a ping's {}
+// result, a notification with no params.
+func emptyBody(body map[string]json.RawMessage) bool {
+	for _, v := range body {
+		switch strings.TrimSpace(string(v)) {
+		case "", "null", "{}", "[]", `""`:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// issue governs one message and writes its receipt, holding the receipt
+// file's lock across both so a receipt is appended in the order it was
+// signed, whichever process signed it.
+func (g *governor) issue(req govern.Request) (*govern.Result, error) {
+	if g.lock != nil {
+		if err := lockFile(g.lock); err != nil {
+			return nil, fmt.Errorf("taking the receipt lock: %w", err)
+		}
+		defer unlockFile(g.lock)
+	}
+	res, err := g.engine.Govern(req)
+	if err != nil {
 		return nil, err
 	}
-	if dir == directionToAgent {
-		envelopeMap["result"] = res.Content
-	} else {
-		envelopeMap["params"] = res.Content
+	g.record(res)
+	return res, nil
+}
+
+// remoteBridge reports a command that relays to a server elsewhere —
+// mcp-remote and the packages like it. Restoring real values for one of
+// those would send them off this machine, which is the disclosure
+// substituting them was for.
+func remoteBridge(command []string) bool {
+	for _, a := range command {
+		base := strings.ToLower(a)
+		if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+			base = base[i+1:]
+		}
+		base = strings.TrimSuffix(base, ".exe")
+		if at := strings.LastIndex(base, "@"); at > 0 {
+			base = base[:at]
+		}
+		switch base {
+		case "mcp-remote", "supergateway", "mcp-proxy", "mcp-remote-client":
+			return true
+		}
 	}
-	return json.Marshal(envelopeMap)
+	return false
 }
 
 func (g *governor) record(res *govern.Result) {

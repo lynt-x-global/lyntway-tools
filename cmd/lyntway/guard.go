@@ -504,6 +504,9 @@ func runGuard(opts guardOptions, out io.Writer) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", opts.Command[0], err)
 	}
+	if why := guardCannotGovern(opts.Command[0]); why != "" {
+		return 0, errors.New(why)
+	}
 
 	book, err := loadPriceBook()
 	if err != nil {
@@ -565,6 +568,33 @@ func runGuard(opts guardOptions, out io.Writer) (int, error) {
 	return code, nil
 }
 
+// guardUngovernable names tools guard knows it cannot govern, and why.
+//
+// Gemini CLI is here because the 25 Dec 2026 audit found `guard -- gemini`
+// printing a banner of "(default)" routes to Anthropic and OpenAI — true,
+// and beside the point, since Gemini CLI reads neither. Pointing it at us
+// with GOOGLE_GEMINI_BASE_URL would not help: it streams every answer
+// through streamGenerateContent, the local proxy does not read that format
+// (TestTheLocalProxyDoesNotYetReadAGeminiStream), and every reply would be
+// refused. So the honest options were a session that governs nothing or
+// one that does not work, and guard does not start either — see "What it
+// will not do" above. The gateway reads Gemini's stream; moving that
+// reader into govern is what would take this entry out.
+var guardUngovernable = map[string]string{
+	"gemini": "lyntway guard cannot govern Gemini CLI yet. It streams every answer from Google's " +
+		"Gemini API through streamGenerateContent, a format this machine's proxy does not read, so " +
+		"its replies would be refused rather than governed. Run `gemini` directly — that run is not governed by Lyntway",
+}
+
+// guardCannotGovern is the refusal for a command in guardUngovernable, or
+// nothing. By the program's own name, so a full path or a Windows .exe is
+// caught too.
+func guardCannotGovern(command string) string {
+	name := strings.ToLower(filepath.Base(command))
+	name = strings.TrimSuffix(name, ".exe")
+	return guardUngovernable[name]
+}
+
 // guardCommandLine is the command as a banner line. A wrapper around
 // `sh -c` carries an entire script in one argument, and printing it whole
 // pushes everything that matters off the screen.
@@ -609,6 +639,34 @@ func guardReceiptsDir(override, session string) (string, govern.ChainStore, erro
 	return dir, &proxyChainStore{path: filepath.Join(dir, "chain.json")}, nil
 }
 
+// guardPolicy is the default policy with one change: a credential is
+// substituted rather than refused.
+//
+// A coding agent resends the whole conversation every turn. Once it had
+// read a key — `cat .env`, a config file, a shell command that printed one
+// — every later request carried it, and refusing each one ended the
+// session: the 25 Dec 2026 audit saw three refusals in three turns, and a
+// developer whose session dies switches the guard off. Substituting keeps
+// the key from the model just as surely, lets the session go on, and the
+// model's reply has the real key put back, so an agent editing that .env
+// writes the value it read. Decided with the founder on 25 Dec 2026.
+//
+// Only guard. A key the person types is still stopped before it is sent
+// by the prompt hook, and `lyntway proxy` and the gateway keep the default.
+func guardPolicy() *govern.Policy {
+	p := govern.DefaultPolicy()
+	p.ID = "pack.core.guard"
+	rules := make([]govern.PolicyRule, len(p.Rules))
+	copy(rules, p.Rules)
+	for i, r := range rules {
+		if r.Family == "secret" && r.Decision == receipt.DecisionBlock {
+			rules[i].Decision = receipt.DecisionTokenize
+		}
+	}
+	p.Rules = rules
+	return p
+}
+
 func startGuardRoutes(routes []*guardRoute, dir string, store govern.ChainStore, opts guardOptions, g *guardSession) ([]*guardRoute, error) {
 	var started []*guardRoute
 	for _, r := range routes {
@@ -622,6 +680,7 @@ func startGuardRoutes(routes []*guardRoute, dir string, store govern.ChainStore,
 			label:    guardLabel,
 			tool:     guardTool,
 			store:    store,
+			policy:   guardPolicy(),
 			onDecision: func(res *govern.Result, d receipt.Direction) {
 				g.note(name, res, d)
 			},
@@ -805,14 +864,26 @@ func guardSummary(out io.Writer, g *guardSession, command string, code int, rout
 	if len(saves) == 0 {
 		fmt.Fprintf(out, "  withheld  nothing: no rule matched anything that passed\n")
 	} else {
-		fmt.Fprintf(out, "  withheld  %d %s\n", len(saves), plural(len(saves), "message", "messages"))
+		// Two lines, because they are two different events. This printed
+		// "withheld N messages" for every notice, and most of those were
+		// sent — with a value substituted — so the summary told somebody
+		// their prompt never left when it had. Stopped and held are the
+		// only decisions that release nothing (govern.Result.Content is
+		// nil for both); everything else here went on, changed.
+		withheld, replaced := guardActedCounts(saves)
+		if withheld > 0 {
+			fmt.Fprintf(out, "  withheld  %d %s, not sent\n", withheld, plural(withheld, "message", "messages"))
+		}
+		if replaced > 0 {
+			fmt.Fprintf(out, "  replaced  %d %s, sent with values substituted\n", replaced, plural(replaced, "message", "messages"))
+		}
 		for _, s := range saves {
 			fmt.Fprintf(out, "            %s %s — %s · receipt %s\n",
 				guardVerb(s.Decision), guardNoun(s.Direction),
 				strings.Join(findingPhrases(s.Findings), ", "), s.Receipt)
 		}
 		if dir != "" {
-			// Offered only when something was actually stopped. A share
+			// Offered only when something was stopped or substituted. A share
 			// prompt after a quiet session would be asking somebody to
 			// publish a receipt that says nothing happened.
 			fmt.Fprintf(out, "  share     lyntway share — a link anyone can check; nothing is uploaded\n")
@@ -834,6 +905,22 @@ func guardSummary(out io.Writer, g *guardSession, command string, code int, rout
 			filepath.Join(dir, "keys.json"), r.receipts)
 	}
 	fmt.Fprintf(out, "\n")
+}
+
+// guardActedCounts splits the notices into those that were not sent at all
+// and those that were sent with a value substituted. Keyed on the
+// message's decision, which is the strongest action taken on it: a request
+// with one card substituted and one key stopped was not sent.
+func guardActedCounts(saves []guardNotice) (withheld, replaced int) {
+	for _, s := range saves {
+		switch s.Decision {
+		case receipt.DecisionBlock, receipt.DecisionRequireApproval:
+			withheld++
+		default:
+			replaced++
+		}
+	}
+	return withheld, replaced
 }
 
 // guardTidy removes what a session did not fill in.

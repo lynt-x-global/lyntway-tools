@@ -555,7 +555,7 @@ func TestAStreamIsScannedWithTheRulesetItIsGiven(t *testing.T) {
 func TestNilStreamOptionsKeepTheEngineDefaults(t *testing.T) {
 	engine, scope := streamEngine(t)
 	g := engine.NewStreamGovernor(scope, WithRuleset(nil), WithPolicy(nil))
-	if g.ruleset != engine.ruleset || g.policy != engine.policy {
+	if g.ruleset != engine.ruleset || g.policy != engine.policy.Load() {
 		t.Error("nil options replaced the engine's ruleset or policy")
 	}
 }

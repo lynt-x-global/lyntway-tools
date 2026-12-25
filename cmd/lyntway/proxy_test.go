@@ -593,6 +593,9 @@ func TestNothingIsReportedWhenNotSignedInOrAskedNotTo(t *testing.T) {
 	if p.reporter != nil {
 		t.Error("a machine that is not signed in has nowhere to report to, yet a reporter exists")
 	}
+	// Closed before the second starts: two listeners on one receipt file
+	// are refused, because they would fork its chain.
+	p.close()
 
 	called := false
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))

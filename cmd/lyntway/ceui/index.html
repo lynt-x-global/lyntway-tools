@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lyntway Community Edition · receipts</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <span class="name">Lyntway</span>
+    <span class="edition">Community Edition</span>
+  </div>
+  <div class="meta" id="meta"></div>
+</header>
+
+<main>
+  <section class="notice" id="keynote" hidden></section>
+  <section class="notice error" id="policyerror" hidden></section>
+
+  <section class="token" id="tokenform" hidden>
+    <h2>This deployment needs its token</h2>
+    <p>It was started with <code>LYNTWAY_TOKEN</code>. The token stays in this tab only.</p>
+    <form id="tokenentry">
+      <input id="tokeninput" type="password" autocomplete="off" aria-label="Token">
+      <button type="submit">Open</button>
+    </form>
+  </section>
+
+  <section class="empty" id="empty" hidden>
+    <h1>Nothing has passed through yet</h1>
+    <p class="lede">No receipts is not a clean result. It means this gateway has not seen any traffic.
+      Point an SDK here and the first receipt appears below.</p>
+    <div class="steps">
+      <div class="step">
+        <h3>OpenAI SDKs and anything OpenAI-shaped</h3>
+        <pre class="copy" id="hint-openai"></pre>
+      </div>
+      <div class="step">
+        <h3>Anthropic SDKs and Claude Code</h3>
+        <pre class="copy" id="hint-anthropic"></pre>
+      </div>
+      <div class="step">
+        <h3>Or right now, with curl</h3>
+        <pre class="copy" id="hint-curl"></pre>
+      </div>
+    </div>
+    <details class="routes">
+      <summary>Every route</summary>
+      <table class="grid"><thead><tr><th>Route</th><th>Path</th><th>Forwards to</th></tr></thead><tbody id="routes"></tbody></table>
+    </details>
+  </section>
+
+  <section id="list" hidden>
+    <div class="listhead">
+      <h1>Receipts</h1>
+      <span class="count" id="count"></span>
+    </div>
+    <table class="grid receipts">
+      <thead><tr><th>Issued</th><th>Route</th><th>Direction</th><th>Decision</th><th>Found</th><th>Evidence</th><th>Mode</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <button class="more" id="more" hidden>Older receipts</button>
+  </section>
+</main>
+
+<aside class="drawer" id="drawer" hidden aria-label="Receipt">
+  <div class="drawerhead">
+    <h2 id="d-title">Receipt</h2>
+    <button class="close" id="d-close" aria-label="Close">×</button>
+  </div>
+  <dl class="facts" id="d-facts"></dl>
+  <div class="actions">
+    <button id="d-verify">Verify</button>
+    <a id="d-download" download>Download receipt</a>
+    <a href="/keys.json" download>keys.json</a>
+    <a id="d-export" href="#">Whole chain (JSONL)</a>
+  </div>
+  <section class="verify" id="d-verified" hidden></section>
+  <details class="raw"><summary>The signed receipt, as written</summary><pre id="d-raw"></pre></details>
+</aside>
+
+<footer class="foot">
+  Apache-2.0. Receipts are signed by this deployment's own key and verify offline with <code>lyntway-verify</code>.
+</footer>
+</body>
+</html>

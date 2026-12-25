@@ -1,0 +1,25 @@
+name: Community Edition (lyntway up)
+description: The self-hosted gateway did something wrong, or refused something it should not have.
+labels: [ce]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste a real key, prompt with personal data, or a receipt from production.** Receipts carry no content, but the request around them might."
+  - type: input
+    id: version
+    attributes: {label: "Output of `lyntway version`"}
+    validations: {required: true}
+  - type: dropdown
+    id: how
+    attributes: {label: How you run it, options: ["docker run", "lyntway up (binary)", "npx lyntway up", "other"]}
+    validations: {required: true}
+  - type: input
+    id: route
+    attributes: {label: Route, placeholder: "/v1 (openai), /anthropic, /ollama, /beta/litellm_basic_guardrail_api, …"}
+  - type: textarea
+    id: what
+    attributes: {label: What you sent, what you expected, and what happened}
+    validations: {required: true}
+  - type: textarea
+    id: verify
+    attributes: {label: "Output of `lyntway-verify -chain -keys … <file>` for the receipt, if there is one", render: text}

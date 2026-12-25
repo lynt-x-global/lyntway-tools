@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -109,6 +110,28 @@ func takeFirstRunReport(dir string) firstRunReport {
 	return r
 }
 
+// printFirstRunProtection says what already stands between this machine's
+// AI tools and a leaked key: the prompt hook in each editor, and the guard
+// shell functions. Signed-in `lyntway status` said this from v0.15.0, but a
+// machine with no account — the way almost everybody first runs it — got
+// this report instead and was never told whether the hook it installed was
+// in effect, or pointing at a binary that is gone. Both are read from this
+// machine's own files; nothing is sent.
+func printFirstRunProtection() {
+	lines := promptHookStatusLines()
+	guard := guardAliasStatusLine(shellProfile(), exec.LookPath)
+	if len(lines) == 0 && guard == "" {
+		return
+	}
+	fmt.Fprint(stdout, "\nWhat already stands in the way\n")
+	for _, l := range lines {
+		fmt.Fprintln(stdout, l)
+	}
+	if guard != "" {
+		fmt.Fprintln(stdout, guard)
+	}
+}
+
 func printFirstRun(r firstRunReport) {
 	fmt.Fprintf(stdout, "\nlyntway — what is on this machine\n\n")
 
@@ -124,6 +147,7 @@ func printFirstRun(r firstRunReport) {
 	writeAgentSightings(stdout, r.Agents)
 	printFirstRunMCP(r)
 	printFirstRunKeys(r)
+	printFirstRunProtection()
 
 	fmt.Fprint(stdout, "\nNothing left this machine. Everything above was read from this\n"+
 		"computer's own configuration files and its process list: no traffic was\n"+

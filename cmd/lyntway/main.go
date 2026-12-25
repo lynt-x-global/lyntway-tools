@@ -50,6 +50,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -153,6 +154,8 @@ func main() {
 		err = shareCmd(args[1:])
 	case "proxy":
 		err = proxyCmd(args[1:])
+	case "up":
+		err = upCmd(args[1:])
 	case "device":
 		cliCommand = "device"
 		err = deviceCommand(args[1:])
@@ -210,7 +213,7 @@ Usage:
   lyntway init           find what is installed and route it through us
   lyntway keys migrate   move provider keys out of a project's .env files
   lyntway keys sign      give this key a signing keypair
-  lyntway hook install   have Claude Code or Cursor refuse a prompt that carries a key
+  lyntway hook install   have Claude Code, Cursor, Codex or Gemini CLI refuse a prompt that carries a key
   lyntway scan           find provider keys in files, in a diff before it is pushed,
                          or (--history) in every commit the repository still carries
   lyntway secure         one command: find what your AI tools have already seen, and
@@ -222,6 +225,8 @@ Usage:
   lyntway device         install the on-device governance agent
   lyntway device doctor  check the agent's health
   lyntway proxy          govern Ollama or LM Studio on this machine
+  lyntway up             the Community Edition: a self-hosted gateway for every
+                         provider on one port, signing a receipt for each call
   lyntway agent          report which AI tools are on this machine (--explain says what)
   lyntway mcp-server     MCP tool server for AI agents (runs over stdio)
   lyntway readiness      ask the endpoints your AI reached what they answer with no key,
@@ -533,11 +538,16 @@ func initialise(args []string) error {
 			}
 			if len(changed) == 0 {
 				fmt.Printf("  · %s — already routed, or nothing to route\n", t.Name)
-				continue
+			} else {
+				fmt.Printf("  ✓ %s — %s\n", t.Name, strings.Join(changed, ", "))
+				if saved != "" {
+					fmt.Printf("      backup: %s\n", filepath.Base(saved))
+				}
 			}
-			fmt.Printf("  ✓ %s — %s\n", t.Name, strings.Join(changed, ", "))
-			if saved != "" {
-				fmt.Printf("      backup: %s\n", filepath.Base(saved))
+			if t.Path == claudeCodeConfig() {
+				if note := projectFileNote(claudeProjectMCPServers(t.Path)); note != "" {
+					fmt.Printf("      %s\n", note)
+				}
 			}
 
 		case kindJSON:
@@ -614,6 +624,10 @@ func status() error {
 		fmt.Fprintln(stdout, statusLineFor(t, c, os.Getenv))
 	}
 	fmt.Fprintln(stdout, signingStatusLine(c, os.Getenv))
+	for _, line := range promptHookStatusLines() {
+		fmt.Fprintln(stdout, line)
+	}
+	fmt.Fprintln(stdout, guardAliasStatusLine(shellProfile(), exec.LookPath))
 	if pidPath, err := proxyPIDPath(); err == nil {
 		fmt.Fprintln(stdout, proxyStatusLine(pidPath, probeProxy))
 	}
@@ -665,27 +679,39 @@ func statusLineFor(t target, c config, getenv func(string) string) string {
 		return shellStatusLine(t, c, getenv)
 
 	case t.Kind == kindMCP && t.Found:
-		servers, err := mcpServers(t.Path)
+		entries, err := mcpServerEntries(t.Path)
 		if err != nil {
 			return fmt.Sprintf("  ? %-46s unreadable", t.Name)
 		}
+		// A project's .mcp.json is counted in the total and never wrapped,
+		// so a Claude Code with one cannot read as fully routed. Leaving
+		// those servers out of the count would make the tick a claim about
+		// a subset that nobody chose.
+		var project []mcpEntryRef
+		if t.Path == claudeCodeConfig() {
+			project = claudeProjectMCPServers(t.Path)
+			entries = append(entries, project...)
+		}
 		var wrapped, total int
 		var names []string
-		for name, entry := range servers {
-			if name == "lyntway" {
+		for _, e := range entries {
+			if e.Name == "lyntway" {
 				continue // our own remote connection, not a tool to wrap
 			}
 			total++
-			if alreadyWrapped(entry) {
+			if alreadyWrapped(e.Raw) {
 				wrapped++
 			}
-			names = append(names, name)
+			names = append(names, e.Label())
 		}
 		sort.Strings(names)
 		line := fmt.Sprintf("  %s %-46s %d of %d tools routed",
 			tick(wrapped == total && wrapped > 0), t.Name, wrapped, total)
 		if len(names) > 0 {
 			line += "\n      servers: " + strings.Join(names, ", ")
+		}
+		if note := projectFileNote(project); note != "" {
+			line += "\n      " + note
 		}
 		return line
 
@@ -819,15 +845,32 @@ func undo() error {
 			restored++
 
 		case kindMCP:
-			ok, err := restore(t.Path)
+			// Unwrapped, not restored from the backup: see unwrapMCP.
+			changed, err := unwrapMCP(t.Path)
 			if err != nil {
 				fmt.Printf("  ✗ %s — %v\n", t.Name, err)
 				continue
 			}
-			if ok {
-				fmt.Printf("  ✓ %s\n", t.Name)
+			if len(changed) > 0 {
+				fmt.Printf("  ✓ %s — %s\n", t.Name, strings.Join(changed, ", "))
 				restored++
 			}
+		}
+	}
+
+	// An older init wrapped servers in ~/.claude/settings.json, the file it
+	// wrongly took for Claude Code's. Only the server map is touched here;
+	// the hooks in that file are removeHooksEverywhere's.
+	if legacy := legacyClaudeCodeSettings(); exists(legacy) {
+		if changed, err := unwrapMCP(legacy); err != nil {
+			fmt.Printf("  ✗ %s — %v\n", legacy, err)
+		} else if len(changed) > 0 {
+			fmt.Printf("  ✓ %s — %s\n", legacy, strings.Join(changed, ", "))
+			restored++
+		}
+		if ok, err := removeLyntwayMCPEntry(legacy); err == nil && ok {
+			fmt.Printf("  ✓ %s — removed lyntway tool server\n", legacy)
+			restored++
 		}
 	}
 

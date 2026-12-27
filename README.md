@@ -48,14 +48,25 @@ With no container, it is one command once the tools are installed (see
 lyntway up            # listens on 127.0.0.1:8080; no token needed on loopback
 ```
 
-In a container, build the image from this repository — the Dockerfile is at
-its root, and runs the governing tests before it builds anything:
+In a container, use the published image. Each release builds it from the
+tagged tree in this repository, with build provenance beside it:
 
 ```bash
-docker build -t lyntway https://github.com/lynt-x-global/lyntway-tools.git
-docker run -d --name lyntway -p 127.0.0.1:8080:8080 -v lyntway:/data lyntway
-eval "$(docker run --rm -v lyntway:/data lyntway --print-token)"
+docker run -d --name lyntway -p 127.0.0.1:8080:8080 -v lyntway:/data ghcr.io/lynt-x-global/lyntway
+eval "$(docker run --rm -v lyntway:/data ghcr.io/lynt-x-global/lyntway --print-token)"
 ```
+
+To pin a release, add its version as the tag (`ghcr.io/lynt-x-global/lyntway:0.16.0`).
+To check that an image was built by this repository's release workflow:
+
+```bash
+gh attestation verify oci://ghcr.io/lynt-x-global/lyntway --repo lynt-x-global/lyntway-tools
+```
+
+To build it yourself instead — the Dockerfile is at the root, and runs the
+governing tests before it builds anything — use
+`docker build -t lyntway https://github.com/lynt-x-global/lyntway-tools.git`
+and put `lyntway` where the commands above say `ghcr.io/lynt-x-global/lyntway`.
 
 In a container the gateway listens on every interface, so it requires a
 token on every request. The last line reads it from the volume, making

@@ -6,7 +6,7 @@ Every snippet assumes the gateway on `127.0.0.1:8080`.
 and any non-loopback listener, makes one on first start. It is printed
 once in the logs as `export LYNTWAY_TOKEN=…` and kept in the data
 directory. `lyntway up --print-token` prints it at any time; for the
-image, run `docker run --rm -v lyntway:/data ghcr.io/lynt-x-global/lyntway --print-token`. You can also set `LYNTWAY_TOKEN` yourself. When there is a
+image built from the public repository's Dockerfile (`docker build -t lyntway https://github.com/lynt-x-global/lyntway-tools.git`), run `docker run --rm -v lyntway:/data lyntway --print-token`. You can also set `LYNTWAY_TOKEN` yourself. When there is a
 token, every provider request carries it in `X-Lyntway-Token`. Your
 provider key still goes in `Authorization`, where it always goes, and is
 forwarded untouched. The token never is. (The token does not ride as the

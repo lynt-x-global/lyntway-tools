@@ -507,6 +507,11 @@ func connectCommand(args []string) error {
 	return connectProject(dir, opts)
 }
 
+// accountQuestion is asked before connect opens a browser on a machine with
+// no key. "Done" is the word the approval page at /link ends on, so the
+// person knows which page to wait for before coming back.
+const accountQuestion = "\n   Create a free account or sign in? Your browser opens; come back here when it says done. [Y/n] "
+
 // connectSignIn is `lyntway login`, a variable so a test can stand in for
 // the browser and see exactly when, in the order, sign-in happens.
 var connectSignIn = login
@@ -584,8 +589,21 @@ func connectProject(dir string, opts connectOptions) error {
 			// it would hide the damage; the error says what to do.
 			return cerr
 		}
-		fmt.Fprint(stdout, "   This machine is not signed in. Approve it in your browser — no password\n"+
-			"   is typed here, and the Lyntway key comes straight back to this terminal.\n")
+		fmt.Fprint(stdout, "   This machine is not signed in. No password is typed here: the browser\n"+
+			"   signs you in, or makes a free account, and the Lyntway key comes straight\n"+
+			"   back to this terminal.\n")
+		// Asked, not assumed. Everything above needed no account, and the
+		// first-run report used to end with a browser opening by itself,
+		// which read as the scan having been a way to get somebody to sign
+		// up. Most people at this line have no account, so the question
+		// names that first; "sign in" alone sent them to a form for an
+		// account they did not have. Under --yes the question was answered
+		// in advance.
+		if !opts.Yes && !askYes(accountQuestion) {
+			fmt.Fprint(stdout, "Nothing was moved, and every file is as it was. Run `lyntway connect` again\n"+
+				"when you want an account; the scan above needs none.\n")
+			return nil
+		}
 		var loginArgs []string
 		if opts.URL != "" {
 			loginArgs = append(loginArgs, "--url", opts.URL)

@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -98,5 +101,61 @@ func TestTheAgentFacingFilesNameTheCommandWeLeadWith(t *testing.T) {
 				t.Errorf("%s does not mention `%s`", path, want)
 			}
 		}
+	}
+}
+
+// npx given a tool name alone asks npm for a package of that name. There
+// is none of ours: lyntway-verify, lyntway-mcp and lyntway-dbgateway are
+// commands inside the lyntway package, and the bare names were unregistered
+// on 26 Dec 2026 while skill.md — which agents follow without asking —
+// told them to run one. Whoever registers such a name first has their code
+// run by everybody who copies the line. The form that reaches our binary
+// is `npx -p lyntway lyntway-verify`.
+//
+// The whole source tree is read rather than a list of files, because the
+// list is how the last copy was missed.
+func TestNobodyIsToldToNpxAnUnregisteredName(t *testing.T) {
+	root := "../.."
+	if _, err := os.Stat(filepath.Join(root, "console", "published")); err != nil {
+		t.Skipf("not the source tree (the mirrored module carries cmd/ alone): %v", err)
+	}
+	// Built from parts so this file does not match itself.
+	bare := regexp.MustCompile(`npx\s+(?:-y\s+|--yes\s+)?` + "lyntway" + `-[a-z]`)
+	skipDirs := map[string]bool{
+		".git": true, "node_modules": true, ".next": true, "out": true,
+		"assets": true, "vendor": true, ".claude": true, "dist": true,
+	}
+	texts := map[string]bool{
+		".md": true, ".go": true, ".ts": true, ".tsx": true, ".js": true, ".mjs": true,
+		".sh": true, ".ps1": true, ".yml": true, ".yaml": true, ".json": true, ".txt": true,
+		".html": true, ".py": true, ".toml": true,
+	}
+	var found []string
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !texts[filepath.Ext(p)] {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if bare.MatchString(line) {
+				found = append(found, fmt.Sprintf("%s:%d: %s", p, i+1, strings.TrimSpace(line)))
+			}
+		}
+		return nil
+	})
+	for _, f := range found {
+		t.Errorf("an unregistered npm name is offered to npx; write `npx -p lyntway <tool>`:\n  %s", f)
 	}
 }

@@ -2,6 +2,32 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
+## [0.16.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.16.0) — 2026-12-27
+
+The way into the CLI and the way out of it now do what they say. Two behaviours change on upgrade; they are listed first.
+
+**Changed behaviour**
+
+- `lyntway off` now deletes the sign-in, the API key stored with it and this machine's signing keys, as well as undoing every change and removing the on-device agent. Before, it said "remove everything" and kept all three. Receipts and the `keys.json` beside them are kept, so receipts signed on this laptop still verify after `off`. It ends by saying what is still there: the program itself (with the removal command for the way it was installed), the API key on the account until you revoke it, and the receipts.
+- `lyntway connect` on a machine that is not signed in asks before it opens a browser: "Create a free account or sign in?" Answering no moves nothing and changes no file; the scan before it never needed an account. `--yes` answers it in advance.
+
+**Help and uninstall**
+
+- `lyntway --help` is grouped: Start here, Connect, Find and stop leaked keys, Govern traffic, Check and prove, Undo and remove.
+- `--help` and `-h` never act. `lyntway undo --help` used to perform the undo, and `lyntway device uninstall --help` uninstalled the agent; both print help now, and `undo` and `status` refuse arguments they do not take. A help request exits 0.
+- `undo` removes a shell profile block written by `guard --install` even when it is the only change in that file; before, the guard functions outlived both `undo` and `off`.
+- `undo` and `off` no longer report "PATH removed" on macOS and Linux, where nothing was removed, so "Nothing to put back" is reachable again.
+- `guard --install` refuses when `lyntway` is not on PATH, instead of writing shell functions that call a program the shell cannot find.
+
+**Getting started**
+
+- One first command everywhere: `lyntway connect` in a project, `lyntway setup` for the whole machine.
+- Every reference to the verifier and the database gateway reads `npx -p lyntway lyntway-verify` / `npx -p lyntway lyntway-dbgateway`. They are commands inside the `lyntway` package, not packages of their own.
+
+**Community Edition**
+
+- The release workflow builds the Community Edition image, `ghcr.io/lynt-x-global/lyntway:<version>`, from the tagged tree, with build provenance pushed beside it. `latest` moves only when a release is published. Until the package is public, the README builds the image from source.
+
 ## [0.15.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.15.0) — 2026-12-25
 
 The first release with code-signed binaries, and the first with the Community Edition in this repository. Three behaviours change on upgrade; they are listed first.

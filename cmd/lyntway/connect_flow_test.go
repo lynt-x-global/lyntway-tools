@@ -252,12 +252,16 @@ func TestConnectSignsInAfterLookingAndBeforeAsking(t *testing.T) {
 		_, err := saveConfig(config{Origin: srv.URL, Key: "lyk_mine"})
 		return err
 	}
-	out, err := runConnect(t, w, "n\n", connectOptions{URL: srv.URL})
+	// Enter takes the account question's default; "n" refuses the move.
+	out, err := runConnect(t, w, "\nn\n", connectOptions{URL: srv.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(order) != 1 {
 		t.Fatalf("signed in %d times", len(order))
+	}
+	if !strings.Contains(out, "Create a free account or sign in? Your browser opens; come back here when it says done. [Y/n]") {
+		t.Errorf("the account question was not asked as written:\n%s", out)
 	}
 	signIn := strings.Index(out, "not signed in")
 	look := strings.Index(out, "1. What is here")
@@ -507,5 +511,34 @@ func TestUndoRestoresTheFileAsItWasBeforeTheFirstChange(t *testing.T) {
 	}
 	if r, _ := loadRecord(); len(r.Files) != 0 {
 		t.Errorf("record still holds %d entries", len(r.Files))
+	}
+}
+
+// A no to the account question opens no browser, sends nothing and moves
+// nothing: the scan before it needed no account, and declining one must
+// leave the machine exactly as the scan found it.
+func TestConnectAccountQuestionNoSignsNothingIn(t *testing.T) {
+	rec, srv := newRecordingServer(t)
+	w := newConnectWorld(t, true)
+	before, err := os.ReadFile(w.envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runConnect(t, w, "n\n", connectOptions{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.signIns != 0 {
+		t.Fatalf("a no still signed in %d times:\n%s", w.signIns, out)
+	}
+	if got := rec.log(); len(got) != 0 {
+		t.Fatalf("a no still sent: %v", got)
+	}
+	if strings.Contains(out, "Move 1 provider key") {
+		t.Errorf("asked to move keys after declining an account:\n%s", out)
+	}
+	after, _ := os.ReadFile(w.envPath)
+	if string(after) != string(before) {
+		t.Error("the .env changed after declining an account")
 	}
 }

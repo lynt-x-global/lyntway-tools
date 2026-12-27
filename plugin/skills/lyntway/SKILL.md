@@ -21,7 +21,7 @@ will try it.
 | They want that look without changing anything (CI, someone else's machine) | `npx lyntway history` |
 | They want keys stopped before they are pasted into a prompt | `npx lyntway hook install` |
 | They are about to run a coding agent | `npx lyntway guard -- claude` |
-| They have a receipt and want it checked | `npx lyntway-verify -keys keys.json receipt.json` |
+| They have a receipt and want it checked | `npx -p lyntway lyntway-verify -keys keys.json receipt.json` |
 | They want to show somebody what was stopped | `npx lyntway share` |
 | They want history, a shareable report, or team controls | `npx lyntway setup` (this is the one that needs an account) |
 
@@ -152,7 +152,7 @@ saw it happen. Never describe a shared receipt as third-party evidence.
 
 ## 4. Verify a receipt
 
-    npx lyntway-verify -chain -keys <dir>/keys.json <dir>/guard-<provider>.jsonl
+    npx -p lyntway lyntway-verify -chain -keys <dir>/keys.json <dir>/guard-<provider>.jsonl
 
 No account, no network call, no cooperation from Lyntway. A receipt that
 needed the issuer's permission to check would be worthless at exactly the
@@ -171,7 +171,7 @@ An absent value is the weakest one, never the strongest.
 
 ## Databases
 
-    npx lyntway-dbgateway
+    npx -p lyntway lyntway-dbgateway
 
 Sits in front of PostgreSQL, MySQL or MongoDB and issues a receipt for
 every query an agent runs. It is a separate binary because a database

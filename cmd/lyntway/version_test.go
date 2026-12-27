@@ -39,8 +39,13 @@ func TestVersionAndHelpAnswerEveryFormAPersonTypes(t *testing.T) {
 			t.Errorf("lyntway %s: %v\n%s", arg, err, out)
 			continue
 		}
-		if !strings.Contains(string(out), "Usage") {
-			t.Errorf("lyntway %s did not print the usage:\n%s", arg, out)
+		// The usage is grouped so a newcomer finds the first command and the
+		// way out without reading thirty lines; every heading must survive.
+		for _, heading := range []string{"Start here:", "Connect:", "Find and stop leaked keys:",
+			"Govern traffic:", "Check and prove:", "Undo and remove:"} {
+			if !strings.Contains(string(out), "\n"+heading+"\n") {
+				t.Errorf("lyntway %s did not print the usage section %q:\n%s", arg, heading, out)
+			}
 		}
 	}
 }

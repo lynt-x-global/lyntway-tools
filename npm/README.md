@@ -4,20 +4,29 @@ Point your project's AI traffic at Lyntway and get a signed receipt for
 every call.
 
 ```bash
-npx lyntway init
+npx lyntway connect
 ```
 
-It looks at what is on this machine, shows you the list, and changes
-nothing until you say yes. Every file it edits is backed up first and
-fenced with markers, and `npx lyntway undo` puts everything back.
+Run it in a project. It finds the provider keys in the project's `.env`
+files, signs you in, moves them behind Lyntway after asking, and makes one
+test request. For every AI tool on the machine at once, run
+`npx lyntway setup` instead.
+
+Nothing changes until you say yes. Every file it edits is backed up first
+and fenced with markers, and `npx lyntway undo` puts everything back.
+`npx lyntway off` also removes the sign-in and signing key; see
+[Removing it](https://lyntway.com/docs#uninstall).
 
 ## Verifying a receipt
 
 ```bash
-npx lyntway-verify receipt.json
+npx -p lyntway lyntway-verify -keys keys.json receipt.json
 ```
 
-No account, no network call to us, and no cooperation from us. That is the
+`keys.json` is the issuer's public key: for the hosted service,
+<https://lyntway.com/.well-known/lyntway-keys.json>; for receipts signed
+on your machine, the `keys.json` beside them in `~/.lyntway/receipts`.
+No account and no network call to the issuer. That is the
 point of the receipt: evidence you can hand to somebody who has no reason
 to trust the company that issued it.
 
@@ -36,7 +45,7 @@ signature. The installer does not need `cosign` or `gh`; this is for
 anybody who wants to check for themselves:
 
 ```bash
-V=0.15.0   # the release this package installs: "lyntwayTools" in its package.json
+V=0.16.0   # the release this package installs: "lyntwayTools" in its package.json
 gh release download "v$V" --repo lynt-x-global/lyntway-tools --pattern 'SHA256SUMS*'
 cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/lynt-x-global/lyntway-tools/.github/workflows/release.yml@refs/tags/v$V" \
@@ -51,11 +60,9 @@ and how to rebuild a release byte for byte, is in
 The package itself is published with npm provenance from the same repository:
 `npm audit signatures` checks it.
 
-macOS, Linux and Windows, on x64 and arm64. Anywhere else:
-
-```bash
-brew install lynt-x-global/lyntway/lyntway
-```
+macOS, Linux and Windows, on x64 and arm64. Anywhere else, build it from
+[source](https://github.com/lynt-x-global/lyntway-tools) with Go:
+`go install github.com/lynt-x-global/lyntway-tools/cmd/lyntway@latest`.
 
 ## Documentation
 

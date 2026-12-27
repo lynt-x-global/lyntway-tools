@@ -26,6 +26,16 @@ import (
 )
 
 func deviceCommand(args []string) error {
+	// --help anywhere wins over the subcommand. `device uninstall --help`
+	// read only --url, --region and --local and then uninstalled the
+	// agent; `device stop --help` stopped it. The subcommands below take
+	// their own flags, and none of them is called help.
+	for _, a := range args {
+		if a == "--help" || a == "-h" || a == "-help" {
+			deviceUsage()
+			return nil
+		}
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "doctor":
@@ -1286,6 +1296,10 @@ func startAgent(agentPath string) error {
 	}
 	return cmd.Process.Release()
 }
+
+// removeAutoStartFn is what undo calls, replaceable so a test of undo does
+// not run launchctl, schtasks or systemctl on the machine running it.
+var removeAutoStartFn = removeAutoStart
 
 // removeAutoStart deletes the OS-level autostart registration.
 func removeAutoStart() {

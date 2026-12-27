@@ -143,7 +143,7 @@ try {
         `  v${version} publishes no native arm64 archive).`
     );
   } else {
-    console.log(`lyntway ${version} installed. Run: npx lyntway scan`);
+    console.log(`lyntway ${version} installed. Run: lyntway connect in a project, or lyntway setup for the whole machine`);
   }
 } catch (err) {
   console.error(

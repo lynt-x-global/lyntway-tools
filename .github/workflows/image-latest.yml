@@ -1,0 +1,51 @@
+# Move ghcr.io/lynt-x-global/lyntway:latest to a release's image, when —
+# and only when — a person publishes that release.
+#
+# release.yml builds and pushes the image under its version tag while the
+# release is still a draft. `latest` is what a bare
+# `docker run ghcr.io/lynt-x-global/lyntway` pulls, so it waits for the
+# same human step that moves `releases/latest`, which the curl installer
+# follows. Nothing is rebuilt here: `latest` is pointed at the exact
+# manifest, and so the exact provenance, the version tag already carries.
+# A pre-release never moves it.
+name: Image latest
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-latest
+  cancel-in-progress: false
+
+jobs:
+  latest:
+    name: Point latest at the published release
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write   # to move a tag under this organisation's package
+    steps:
+      - name: Retag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if ! printf '%s\n' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::$TAG is not vX.Y.Z; latest is left where it is"
+            exit 1
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lyntway"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # Fails, and moves nothing, if release.yml never pushed this
+          # version: latest must never name an image nobody built from a tag.
+          docker buildx imagetools inspect "$image:$version" > /dev/null
+          docker buildx imagetools create -t "$image:latest" "$image:$version"
+          echo "::notice::$image:latest now points at $version"

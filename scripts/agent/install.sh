@@ -37,8 +37,8 @@
 #
 # # On-device agent
 #
-# Requires root. The enrollment token is single-use and expires in one hour;
-# generate it from the console at /on-device.
+# Requires root. The enrolment token is single-use. One shown in the console
+# at /on-device expires in five minutes; one emailed to you, in 24 hours.
 #
 # Arguments:
 #   --token TOKEN       required: the enrollment token from the console
@@ -257,7 +257,7 @@ install_on_device() {
   ok "installed to $dest/lyntway-agent"
 
   # Step 3: Activate with enrollment token.
-  # The token is single-use and expires in 1 hour. Activation returns a
+  # The token is single-use and short-lived (see the header). Activation returns a
   # persistent API key the agent uses for all subsequent communication.
 
   step 3 "Activate with enrollment token"

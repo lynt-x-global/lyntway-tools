@@ -329,20 +329,31 @@ func addToUserPath(dir string) error {
 	return exec.Command("powershell", "-NoProfile", "-Command", script).Run()
 }
 
-// removeFromUserPath removes dir from the user-level PATH on Windows.
-// Called by undo so ~/.lyntway/bin does not outlive the install.
-func removeFromUserPath(dir string) error {
+// removeFromUserPath removes dir from the user-level PATH on Windows, and
+// reports whether there was anything to remove. Called by undo so
+// ~/.lyntway/bin does not outlive the install.
+//
+// The answer matters because undo prints a tick for it: off Windows there
+// is no user PATH to edit, and reporting a removal that never happened is
+// a receipt claiming more than happened, in CLI form.
+func removeFromUserPath(dir string) (bool, error) {
 	if runtime.GOOS != "windows" {
-		return nil
+		return false, nil
 	}
 	script := fmt.Sprintf(
 		`$p = [Environment]::GetEnvironmentVariable('PATH','User');`+
-			` if (-not $p) { exit 0 };`+
+			` if (-not $p) { Write-Output 'unchanged'; exit 0 };`+
 			` $d = '%s';`+
+			` if (-not @($p -split ';' | Where-Object { $_.Trim() -ieq $d }).Count) { Write-Output 'unchanged'; exit 0 };`+
 			` $parts = $p -split ';' | Where-Object { $_.Trim() -ine $d -and $_.Trim() -ne '' };`+
-			` [Environment]::SetEnvironmentVariable('PATH', ($parts -join ';'), 'User')`,
+			` [Environment]::SetEnvironmentVariable('PATH', ($parts -join ';'), 'User');`+
+			` Write-Output 'changed'`,
 		dir)
-	return exec.Command("powershell", "-NoProfile", "-Command", script).Run()
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", script).Output()
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "changed", nil
 }
 
 // removeLyntwayMCPEntry removes the "lyntway" tool server entry from an

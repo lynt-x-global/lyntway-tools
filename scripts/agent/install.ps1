@@ -33,8 +33,8 @@
 #
 # # On-device agent
 #
-# Requires administrator. The enrollment token is single-use and expires in
-# one hour; generate it from the console at /on-device.
+# Requires administrator. The enrolment token is single-use. One shown in the
+# console at /on-device expires in five minutes; one emailed to you, in 24 hours.
 #
 # Parameters:
 #   -Token TOKEN        required: the enrollment token from the console

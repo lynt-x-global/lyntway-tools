@@ -16,7 +16,7 @@
 #           attestations: SLSA build provenance for every asset, and the SBOM
 #           attested against every archive.
 #   release a draft, with the verification commands in its notes.
-#   image   the Community Edition container, pushed to ghcr.io with provenance.
+#   image   the Community Edition container (image.yml), pushed to ghcr.io with provenance.
 #
 # Names and layout are exactly what they have always been —
 # lyntway_<version>_<os>_<arch>.tar.gz|zip, four binaries flat at the root —
@@ -575,72 +575,22 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # The Community Edition image, ghcr.io/lynt-x-global/lyntway.
-  #
-  # The README told people to `docker run` this image while no workflow
-  # built it, so the quick start answered "denied" to everybody outside the
-  # organisation (launch audit, 26 Dec 2026). It is built here from the
-  # tagged tree's ./Dockerfile — which runs the governing tests before it
-  # builds anything — under the same "release" environment as signing, so a
-  # reviewer on that environment gates the image as well.
-  #
-  # A new GHCR package starts private. Until the owner makes it public once
-  # in the package settings, the README builds from source instead; this
-  # job still runs, so the image is there to open when that is done.
-  #
-  # Only the version tag is pushed here. This run ends in a DRAFT release
-  # that a person reads before publishing, and `latest` is what
-  # `docker run ghcr.io/lynt-x-global/lyntway` pulls — so moving it here
-  # would ship an image ahead of the release it belongs to.
-  # image-latest.yml moves `latest` when the release is published, and
-  # never for a pre-release. The image carries build provenance pushed
-  # beside it in the registry:
-  #   gh attestation verify oci://ghcr.io/lynt-x-global/lyntway:<version> --repo lynt-x-global/lyntway-tools
+  # The Community Edition image, built by image.yml so that a refused push
+  # can be retried for this release on its own (`gh workflow run image.yml
+  # -f version=<version>`) instead of by re-running this workflow, which
+  # signs again. It waits for signing only so that an image never exists
+  # for a release whose binaries failed to sign.
   image:
     name: Container image
     needs: [plan, sign]
-    runs-on: ubuntu-latest
-    environment: release
     permissions:
       contents: read
-      packages: write       # to push to ghcr.io under this organisation
-      id-token: write       # the OIDC token the provenance attestation is signed with
-      attestations: write   # to store that attestation
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build, test and push
-        id: push
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lyntway"
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build --build-arg VERSION="$VERSION" \
-            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
-            --label org.opencontainers.image.revision="$GITHUB_SHA" \
-            --label org.opencontainers.image.version="$VERSION" \
-            --label org.opencontainers.image.licenses=Apache-2.0 \
-            -t "$image:$VERSION" .
-          docker push "$image:$VERSION"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$VERSION")
-          digest="${digest#*@}"
-          case "$digest" in sha256:*) ;; *) echo "::error::no digest for $image:$VERSION after the push ($digest)"; exit 1 ;; esac
-          echo "name=$image" >> "$GITHUB_OUTPUT"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "::notice::pushed $image:$VERSION ($digest)"
-
-      - name: Build provenance for the image
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.push.outputs.name }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
 
   release:
     name: Draft the release

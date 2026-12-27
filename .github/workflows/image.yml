@@ -5,8 +5,8 @@
 # signed, and the only way to retry a job in a run is "Re-run failed jobs" —
 # one click away from "Re-run all jobs", which repeats the signing and
 # spends eight of the month's Windows signatures on binaries already
-# published. So release.yml calls this for each tag, and anybody on the
-# "release" environment can run it again for an existing release with
+# published. So release.yml calls this for each tag, and anybody who can
+# approve the "image" environment can run it again for an existing release with
 #   gh workflow run image.yml -f version=0.16.0
 # which builds the image and nothing else.
 #
@@ -17,6 +17,10 @@
 # pulls, and image-latest.yml moves it when a release is published, never
 # ahead of one. The image carries build provenance pushed beside it:
 #   gh attestation verify oci://ghcr.io/lynt-x-global/lyntway:<version> --repo lynt-x-global/lyntway-tools
+#
+# It runs under the "image" environment (main and v* tags; a required
+# reviewer), not "release", which admits tags only: the first run by hand,
+# from main, was refused by that rule before it started.
 #
 # A package created from this public repository is public, so the
 # organisation must allow public packages to be created, or the first push
@@ -45,7 +49,11 @@ jobs:
   image:
     name: Container image
     runs-on: ubuntu-latest
-    environment: release
+    # Its own environment, not "release": that one admits only tags, because
+    # it is where npm publishing and the signed release are approved, and a
+    # run started by hand comes from main. "image" admits main and v* tags,
+    # holds no secrets, and needs the same reviewer's approval.
+    environment: image
     permissions:
       contents: read
       packages: write       # to push to ghcr.io under this organisation

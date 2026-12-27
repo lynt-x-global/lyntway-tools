@@ -579,7 +579,8 @@ jobs:
   # can be retried for this release on its own (`gh workflow run image.yml
   # -f version=<version>`) instead of by re-running this workflow, which
   # signs again. It waits for signing only so that an image never exists
-  # for a release whose binaries failed to sign.
+  # for a release whose binaries failed to sign. It is approved under the
+  # "image" environment, separately from signing.
   image:
     name: Container image
     needs: [plan, sign]

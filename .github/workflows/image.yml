@@ -1,0 +1,113 @@
+# The Community Edition image, ghcr.io/lynt-x-global/lyntway:<version>.
+#
+# Its own workflow, not a job inside release.yml alone, because of v0.16.0:
+# the image push was refused by the registry after the binaries had been
+# signed, and the only way to retry a job in a run is "Re-run failed jobs" —
+# one click away from "Re-run all jobs", which repeats the signing and
+# spends eight of the month's Windows signatures on binaries already
+# published. So release.yml calls this for each tag, and anybody on the
+# "release" environment can run it again for an existing release with
+#   gh workflow run image.yml -f version=0.16.0
+# which builds the image and nothing else.
+#
+# It is built from the tagged tree's ./Dockerfile — which runs the
+# governing tests before it builds anything — never from a branch, so the
+# image is the source of the release it is named after. Only the version tag
+# is pushed: `latest` is what `docker run ghcr.io/lynt-x-global/lyntway`
+# pulls, and image-latest.yml moves it when a release is published, never
+# ahead of one. The image carries build provenance pushed beside it:
+#   gh attestation verify oci://ghcr.io/lynt-x-global/lyntway:<version> --repo lynt-x-global/lyntway-tools
+#
+# A package created from this public repository is public, so the
+# organisation must allow public packages to be created, or the first push
+# is answered "denied" (which is what happened to v0.16.0).
+
+name: Image
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release version, without the v.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: An existing release's version, without the v (for example 0.16.0).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write       # to push to ghcr.io under this organisation
+      id-token: write       # the OIDC token the provenance attestation is signed with
+      attestations: write   # to store that attestation
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: The version names a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s\n' "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::\"$VERSION\" is not a version like 0.16.0"
+            exit 1
+          fi
+          # Called from release.yml the draft is created in parallel, so
+          # only the tag is required then; run by hand, the release must
+          # exist, so nobody builds an image for a tag nothing shipped from.
+          git_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha) || {
+            echo "::error::there is no tag v$VERSION"; exit 1; }
+          echo "tag v$VERSION -> $git_ref"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null || {
+              echo "::error::v$VERSION has no release; an image is only built for one"; exit 1; }
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+
+      - name: Build, test and push
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lyntway"
+          revision=$(git rev-parse HEAD)
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --build-arg VERSION="$VERSION" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.revision="$revision" \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.licenses=Apache-2.0 \
+            -t "$image:$VERSION" .
+          if ! docker push "$image:$VERSION"; then
+            echo "::error::the registry refused $image:$VERSION. If the package does not exist yet, the organisation must allow public packages to be created (Settings → Packages); if it exists, it must grant this repository write under Manage Actions access."
+            exit 1
+          fi
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$VERSION")
+          digest="${digest#*@}"
+          case "$digest" in sha256:*) ;; *) echo "::error::no digest for $image:$VERSION after the push ($digest)"; exit 1 ;; esac
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "::notice::pushed $image:$VERSION ($digest) from $revision"
+
+      - name: Build provenance for the image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

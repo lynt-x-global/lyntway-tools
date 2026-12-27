@@ -108,6 +108,8 @@ func upUsage() {
 Usage:
   lyntway up [--listen 127.0.0.1:8080] [--data ~/.lyntway/ce] [--policy FILE]
              [--upstream name=url ...] [--token T] [--allow-remote] [--routes]
+  lyntway up --print-token     print this deployment's token as an export line
+                               (making one if there is none) and exit
 
 Every provider is a path on one port:
   OPENAI_BASE_URL=http://127.0.0.1:8080/v1
@@ -115,8 +117,9 @@ Every provider is a path on one port:
   http://127.0.0.1:8080/<route>/...     (--routes lists them)
 
 Receipts are signed with a key this deployment generates for itself, kept in
-the data directory, and written as one JSONL file per route. Check them
-offline with lyntway-verify; the start-up screen prints the exact command.
+the data directory, and written as one JSONL file per route (ce-<route>.jsonl;
+the guardrail routes write ceg-litellm.jsonl and ceg-webhook.jsonl). Check
+them offline with lyntway-verify; the start-up screen prints the exact command.
 
 Environment: LYNTWAY_LISTEN, LYNTWAY_DATA, LYNTWAY_POLICY, LYNTWAY_TOKEN,
 LYNTWAY_UPSTREAMS (name=url,name=url), LYNTWAY_ALLOW_REMOTE=1.

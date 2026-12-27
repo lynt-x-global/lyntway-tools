@@ -4,7 +4,13 @@
 // Shipped as its own command because verifying is the one thing somebody
 // who has never heard of us has to be able to do. A receipt handed to an
 // auditor is worth nothing if checking it starts with "clone this repo":
-// `npx lyntway-verify receipt.json` needs no account and no install.
+// `npx -p lyntway lyntway-verify -keys keys.json receipt.json` needs no
+// account and no install.
+//
+// Always with `-p lyntway`. Without it npx asks npm for a package named
+// after this command, which is not ours — anybody can register it, and the
+// bare form then runs whatever they put there.
+// TestNobodyIsToldToNpxAnUnregisteredName fails on the bare form anywhere.
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";

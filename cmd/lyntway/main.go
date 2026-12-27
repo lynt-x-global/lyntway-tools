@@ -171,9 +171,9 @@ func main() {
 		cliCommand = "plan"
 		err = planCommand(args[1:])
 	case "status":
-		err = status()
+		err = statusCommand(args[1:])
 	case "undo":
-		err = undo()
+		err = undoCommand(args[1:])
 	case "off":
 		cliCommand = "off"
 		err = offCommand(args[1:])
@@ -187,13 +187,23 @@ func main() {
 		os.Exit(2)
 	}
 
+	// A flag set that was asked for --help has already printed its usage
+	// and returns flag.ErrHelp. Reporting that as "lyntway: flag: help
+	// requested" with exit 1 told a script, and the person reading it,
+	// that asking for help had failed.
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lyntway: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func printUsage() { usageTo(os.Stderr) }
+// printUsage writes to stdout, because `lyntway --help | less` showed an
+// empty pager while the list went to the terminal behind it. An unknown
+// command still prints it, after its own complaint on stderr.
+func printUsage() { usageTo(stdout) }
 
 // usageTo exists so a test can read the list of commands. Five documents
 // outside this binary tell people and their agents what to run, and the
@@ -202,43 +212,58 @@ func printUsage() { usageTo(os.Stderr) }
 func usageTo(w io.Writer) {
 	fmt.Fprint(w, `lyntway — point this machine's AI tools at Lyntway
 
-Usage:
-  lyntway setup          sign in, scan, migrate keys, route tools — all in one
+Start here:
+  lyntway connect        in a project: scan, sign in or create an account, move
+                         the .env keys (after asking), then send a test request
+  lyntway setup          every AI tool on this machine at once: sign in, scan,
+                         migrate keys, route tools
+
+Connect:
   lyntway login          connect this machine to an account
                          (--region us for one in the United States region)
-  lyntway connect        from this project to its first request through Lyntway:
-                         scan, sign in, move the .env keys (after asking), test
-  lyntway connect --undo put this project's .env files back from their backups
   lyntway connect URL    put Lyntway in front of one database or API
-  lyntway init           find what is installed and route it through us
+  lyntway init           the routing step of setup on its own: find what is
+                         installed and route it through Lyntway
   lyntway keys migrate   move provider keys out of a project's .env files
   lyntway keys sign      give this key a signing keypair
-  lyntway hook install   have Claude Code, Cursor, Codex or Gemini CLI refuse a prompt that carries a key
+
+Find and stop leaked keys:
   lyntway scan           find provider keys in files, in a diff before it is pushed,
                          or (--history) in every commit the repository still carries
-  lyntway secure         one command: find what your AI tools have already seen, and
-                         stop the next one reaching a model
+  lyntway hook install   have Claude Code, Cursor, Codex or Gemini CLI refuse a
+                         prompt that carries a key
+  lyntway secure         find what your AI tools have already seen, and stop the
+                         next one reaching a model
   lyntway history        the same look, report only — never changes anything
+
+Govern traffic:
   lyntway guard -- CMD   run one command with its model traffic governed, and
                          nothing on this machine changed
-  lyntway share          turn a receipt into a link anyone can check
+  lyntway proxy          govern Ollama or LM Studio on this machine
   lyntway device         install the on-device governance agent
   lyntway device doctor  check the agent's health
-  lyntway proxy          govern Ollama or LM Studio on this machine
+  lyntway mcp-server     MCP tool server for AI agents (runs over stdio)
   lyntway up             the Community Edition: a self-hosted gateway for every
                          provider on one port, signing a receipt for each call
-  lyntway agent          report which AI tools are on this machine (--explain says what)
-  lyntway mcp-server     MCP tool server for AI agents (runs over stdio)
-  lyntway readiness      ask the endpoints your AI reached what they answer with no key,
-                         and (--mcp) whether an MCP server is safe for an agent to use
-  lyntway plan           what this account is on, and what it has used
+
+Check and prove:
   lyntway status         what is configured, and what is not covered
                          (before you sign in: what AI software is on this
                          machine, what your agents can reach, and which of
                          those have a credential sitting in the config)
-  lyntway undo           put everything back
-  lyntway off            remove everything this tool did, with no network needed
+  lyntway agent          report which AI tools are on this machine (--explain says what)
+  lyntway readiness      ask the endpoints your AI reached what they answer with no key,
+                         and (--mcp) whether an MCP server is safe for an agent to use
+  lyntway share          turn a receipt into a link anyone can check
+  lyntway plan           what this account is on, and what it has used
   lyntway version        which build this is
+
+Undo and remove:
+  lyntway connect --undo put this project's .env files back from their backups
+  lyntway undo           put back every file this tool changed; keeps your sign-in,
+                         signing key and receipts in ~/.lyntway
+  lyntway off            undo, then remove the on-device agent, the sign-in and the
+                         signing key too, with no network needed (receipts are kept)
 
 Running lyntway with no arguments reports what is on this machine, and
 once you are signed in is the same as lyntway setup. Nothing is sent
@@ -441,7 +466,7 @@ func login(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "\nSaved to %s\nRun `lyntway init` to route this machine's tools through it.\n", path)
+	fmt.Fprintf(stdout, "\nSaved to %s\nNext: `lyntway connect` in a project, or `lyntway setup` for every tool on this machine.\n", path)
 	return nil
 }
 
@@ -813,8 +838,74 @@ func tick(ok bool) string {
 	return "·"
 }
 
+// helpOnly settles the arguments of a command that takes none: --help
+// prints the usage and reports that the command must not run, anything
+// else is refused.
+//
+// `undo` and `status` once ignored their arguments entirely, so
+// `lyntway undo --help` — typed by somebody who wanted to read what undo
+// does before trusting it — performed the undo. device.go records the
+// same bug in `device --help`, which installed the agent.
+func helpOnly(name string, args []string, usage string) (run bool, err error) {
+	for _, a := range args {
+		switch a {
+		case "--help", "-h", "-help", "help":
+			fmt.Fprint(stdout, usage)
+			return false, nil
+		}
+	}
+	if len(args) > 0 {
+		return false, fmt.Errorf("lyntway %s takes no arguments, not %q; `lyntway %s --help` says what it does", name, args[0], name)
+	}
+	return true, nil
+}
+
+const undoUsage = `lyntway undo — put back every file this tool changed
+
+Usage:
+  lyntway undo
+
+Takes out what setup, init, connect, keys migrate, guard --install and
+hook install wrote: the fenced blocks in your shell profiles, the MCP
+entries in your editors, the prompt hooks, and the .env files keys
+migrate rewrote, which come back from their backups. The backups stay
+beside each file until you delete them.
+
+It keeps Lyntway's own directory, ~/.lyntway: your sign-in (which holds
+your API key), any signing key, your receipts and the installed binaries.
+Somebody putting one change back has not asked to lose those.
+
+To remove those as well, run lyntway off. The API key itself stays
+active on your account until you revoke it in the console.
+`
+
+const statusUsage = `lyntway status — what is configured on this machine, and what is not covered
+
+Usage:
+  lyntway status
+
+Signed in, it lists each tool this machine has and whether it reaches
+Lyntway, the signing key, the prompt hooks, the guard functions and the
+local proxy. Before you sign in, it reports what AI software is on this
+machine and what your agents can reach. It changes nothing.
+`
+
+func statusCommand(args []string) error {
+	if run, err := helpOnly("status", args, statusUsage); !run {
+		return err
+	}
+	return status()
+}
+
+func undoCommand(args []string) error {
+	if run, err := helpOnly("undo", args, undoUsage); !run {
+		return err
+	}
+	return undo()
+}
+
 func undo() error {
-	fmt.Print("\nPutting things back…\n\n")
+	fmt.Fprint(stdout, "\nPutting things back…\n\n")
 	var restored int
 
 	for _, t := range scan() {
@@ -827,7 +918,14 @@ func undo() error {
 			if err != nil {
 				continue
 			}
-			if !strings.Contains(string(body), markerStart) {
+			hasInit := strings.Contains(string(body), markerStart)
+			hasGuard := strings.Contains(string(body), guardAliasOpen)
+			// Either marker is reason to edit. Until 26 Dec 2026 only the
+			// init marker was, so a profile holding just the guard block —
+			// somebody who ran `guard --install` and never `init` — was
+			// skipped, and undo and off both left the functions in place
+			// while the block's own comment promised undo removed them.
+			if !hasInit && !hasGuard {
 				continue
 			}
 			// Both fenced blocks come out, and the backup is not
@@ -836,23 +934,36 @@ func undo() error {
 			// markers, and undo removed only the first — then restored the
 			// profile wholesale from the backup two steps below, which put
 			// the first block back and discarded every edit made since.
-			next, _ := stripGuardAliasBlock(removeBlock(string(body)))
-			if err := os.WriteFile(t.Path, []byte(next), 0o600); err != nil {
-				fmt.Printf("  ✗ %s — %v\n", t.Path, err)
+			next := string(body)
+			if hasInit {
+				next = removeBlock(next)
+			}
+			if hasGuard {
+				var ok bool
+				if next, ok = stripGuardAliasBlock(next); !ok {
+					fmt.Fprintf(stdout, "  ✗ %s — the lyntway guard block has no closing marker, so it was\n"+
+						"    edited by hand; remove it yourself rather than letting this guess where it ends\n", t.Path)
+				}
+			}
+			if next == string(body) {
 				continue
 			}
-			fmt.Printf("  ✓ %s\n", t.Path)
+			if err := os.WriteFile(t.Path, []byte(next), 0o600); err != nil {
+				fmt.Fprintf(stdout, "  ✗ %s — %v\n", t.Path, err)
+				continue
+			}
+			fmt.Fprintf(stdout, "  ✓ %s\n", t.Path)
 			restored++
 
 		case kindMCP:
 			// Unwrapped, not restored from the backup: see unwrapMCP.
 			changed, err := unwrapMCP(t.Path)
 			if err != nil {
-				fmt.Printf("  ✗ %s — %v\n", t.Name, err)
+				fmt.Fprintf(stdout, "  ✗ %s — %v\n", t.Name, err)
 				continue
 			}
 			if len(changed) > 0 {
-				fmt.Printf("  ✓ %s — %s\n", t.Name, strings.Join(changed, ", "))
+				fmt.Fprintf(stdout, "  ✓ %s — %s\n", t.Name, strings.Join(changed, ", "))
 				restored++
 			}
 		}
@@ -863,13 +974,13 @@ func undo() error {
 	// the hooks in that file are removeHooksEverywhere's.
 	if legacy := legacyClaudeCodeSettings(); exists(legacy) {
 		if changed, err := unwrapMCP(legacy); err != nil {
-			fmt.Printf("  ✗ %s — %v\n", legacy, err)
+			fmt.Fprintf(stdout, "  ✗ %s — %v\n", legacy, err)
 		} else if len(changed) > 0 {
-			fmt.Printf("  ✓ %s — %s\n", legacy, strings.Join(changed, ", "))
+			fmt.Fprintf(stdout, "  ✓ %s — %s\n", legacy, strings.Join(changed, ", "))
 			restored++
 		}
 		if ok, err := removeLyntwayMCPEntry(legacy); err == nil && ok {
-			fmt.Printf("  ✓ %s — removed lyntway tool server\n", legacy)
+			fmt.Fprintf(stdout, "  ✓ %s — removed lyntway tool server\n", legacy)
 			restored++
 		}
 	}
@@ -878,7 +989,7 @@ func undo() error {
 	// the rewrite changed lines outside the fenced block.
 	n, err := undoRecorded()
 	if err != nil {
-		fmt.Printf("  ✗ %v\n", err)
+		fmt.Fprintf(stdout, "  ✗ %v\n", err)
 	}
 	restored += n
 
@@ -895,9 +1006,9 @@ func undo() error {
 			continue
 		}
 		if ok, err := removeLyntwayMCPEntry(t.Path); err != nil {
-			fmt.Printf("  ✗ %s — %v\n", t.Name, err)
+			fmt.Fprintf(stdout, "  ✗ %s — %v\n", t.Name, err)
 		} else if ok {
-			fmt.Printf("  ✓ %s — removed lyntway tool server\n", t.Name)
+			fmt.Fprintf(stdout, "  ✓ %s — removed lyntway tool server\n", t.Name)
 			restored++
 		}
 	}
@@ -905,8 +1016,17 @@ func undo() error {
 	// Remove ~/.lyntway/bin from PATH so it does not outlive the install.
 	if h := home(); h != "" {
 		binDir := filepath.Join(h, ".lyntway", "bin")
-		if err := removeFromUserPath(binDir); err == nil {
-			fmt.Println("  ✓ PATH — removed ~/.lyntway/bin")
+		// Ticked only when the PATH really changed. On macOS and Linux
+		// there is no user PATH to edit — the profile block carried the
+		// export and came out above — and the old unconditional tick made
+		// undo on an untouched machine report one change and never say
+		// "Nothing to put back".
+		changed, err := removeFromUserPath(binDir)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stdout, "  ✗ PATH — %v\n", err)
+		case changed:
+			fmt.Fprintln(stdout, "  ✓ PATH — removed ~/.lyntway/bin")
 			restored++
 		}
 	}
@@ -916,14 +1036,14 @@ func undo() error {
 	// instead of `lyntway device uninstall` is left with tasks that fire
 	// into binaries that no longer exist, producing an error popup on
 	// every login.
-	removeAutoStart()
+	removeAutoStartFn()
 
 	if restored == 0 {
-		fmt.Println("  Nothing to put back.")
+		fmt.Fprintln(stdout, "  Nothing to put back.")
 		return nil
 	}
-	fmt.Printf("\nDone. Backups are left in place; delete them when you are satisfied.\n")
-	fmt.Println("Open a new terminal for the shell settings to take effect.")
+	fmt.Fprintf(stdout, "\nDone. Backups are left in place; delete them when you are satisfied.\n")
+	fmt.Fprintln(stdout, "Open a new terminal for the shell settings to take effect.")
 	return nil
 }
 

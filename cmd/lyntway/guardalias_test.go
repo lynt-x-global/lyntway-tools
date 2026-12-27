@@ -119,6 +119,7 @@ func TestInstallAndUninstallRoundTrip(t *testing.T) {
 	in := strings.NewReader("y\n")
 	oldIn, oldOut := stdin, stdout
 	var out bytes.Buffer
+	lyntwayOnPath(t)
 	stdin, stdout, input, inputFrom = in, &out, nil, nil
 	defer func() { stdin, stdout, input, inputFrom = oldIn, oldOut, nil, nil }()
 
@@ -299,6 +300,7 @@ func TestUndoRemovesBothBlocksAndKeepsEverythingElse(t *testing.T) {
 	in := strings.NewReader("y\n")
 	oldIn, oldOut := stdin, stdout
 	var buf bytes.Buffer
+	lyntwayOnPath(t)
 	stdin, stdout, input, inputFrom = in, &buf, nil, nil
 	defer func() { stdin, stdout, input, inputFrom = oldIn, oldOut, nil, nil }()
 

@@ -95,7 +95,10 @@ func linkLogin(origin, label string, open func(string), sleep func(time.Duration
 		started.PollAfter = 3
 	}
 
-	fmt.Fprintf(stdout, "\nOpen this address in a browser where you are signed in:\n\n  %s\n\nThe code shown there should be  %s\n\nWaiting for approval…\n", started.URL, started.Code)
+	// "Where you are signed in" was the whole instruction until December
+	// 2026, and it is wrong for the person most likely to read it: somebody
+	// with no account yet. The page offers both, and returns to the code.
+	fmt.Fprintf(stdout, "\nOpen this address to sign in, or to create a free account:\n\n  %s\n\nThe code shown there should be  %s\n\nWaiting for approval…\n", started.URL, started.Code)
 	if open != nil {
 		open(started.URL)
 	}

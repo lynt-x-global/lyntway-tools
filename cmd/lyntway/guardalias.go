@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -216,8 +217,36 @@ func guardAliasBlockTools(block string) []string {
 	return out
 }
 
+// guardLookPath is how install finds lyntway on PATH, replaceable so a
+// test does not depend on whether the machine running it has it installed.
+var guardLookPath = exec.LookPath
+
+// guardInstallLine is the install step, printed when `guard --install`
+// refuses because lyntway is not on PATH.
+const guardInstallLine = `Install it first, with one of:
+
+  brew install lynt-x-global/lyntway/lyntway
+  npm i -g lyntway
+  curl -fsSL https://lyntway.com/install | sh    (then add ~/.lyntway/bin to PATH)
+
+Then run lyntway guard --install again.
+`
+
 // installGuardAlias writes the block after showing it and asking.
+//
+// It refuses when lyntway is not on PATH. Each function falls through to
+// the bare tool when `command -v lyntway` fails, which is right for a tool
+// somebody needs to start and wrong to install on purpose: run under npx,
+// the homepage's own sequence, this wrote the functions, said "Afterwards
+// claude runs governed, every time", and every one of them then ran
+// ungoverned. Only `lyntway status` admitted it, afterwards.
 func installGuardAlias(out io.Writer) error {
+	if _, err := guardLookPath("lyntway"); err != nil {
+		fmt.Fprintf(out, "\n`lyntway` is not on this shell's PATH — npx runs it from a cache that\n"+
+			"new terminals cannot see. The functions would find nothing to call and\n"+
+			"run each tool ungoverned, so nothing was written.\n\n%s\n", guardInstallLine)
+		return fmt.Errorf("lyntway is not installed on PATH; nothing was changed")
+	}
 	profile := shellProfile()
 	if profile == "" {
 		return fmt.Errorf("the shell in $SHELL is not one this knows how to edit; add the function by hand, or run `lyntway guard -- claude` as it is")

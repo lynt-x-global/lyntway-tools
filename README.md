@@ -4,7 +4,8 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/lynt-x-global/lyntway-tools/badge)](https://scorecard.dev/viewer/?uri=github.com/lynt-x-global/lyntway-tools)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 
-Four command-line tools, and the packages behind them. No third-party
+Four command-line programs, the Community Edition gateway that `lyntway up`
+starts, and the packages behind them. No third-party
 dependencies — the whole module is standard library, so what goes into the
 tool that checks receipts can be read in an afternoon.
 
@@ -40,13 +41,24 @@ the sample in [examples/](examples/).
 
 ## Run your own gateway: the Community Edition
 
+With no container, it is one command once the tools are installed (see
+[Install](#install)):
+
 ```bash
-docker run -d --name lyntway -p 127.0.0.1:8080:8080 -v lyntway:/data ghcr.io/lynt-x-global/lyntway
-eval "$(docker run --rm -v lyntway:/data ghcr.io/lynt-x-global/lyntway --print-token)"
+lyntway up            # listens on 127.0.0.1:8080; no token needed on loopback
+```
+
+In a container, build the image from this repository — the Dockerfile is at
+its root, and runs the governing tests before it builds anything:
+
+```bash
+docker build -t lyntway https://github.com/lynt-x-global/lyntway-tools.git
+docker run -d --name lyntway -p 127.0.0.1:8080:8080 -v lyntway:/data lyntway
+eval "$(docker run --rm -v lyntway:/data lyntway --print-token)"
 ```
 
 In a container the gateway listens on every interface, so it requires a
-token on every request. The second line reads it from the volume, making
+token on every request. The last line reads it from the volume, making
 it first if the gateway has not yet. The gateway also prints it once in
 `docker logs`. To choose it yourself, pass `-e LYNTWAY_TOKEN=…` instead.
 

@@ -22,6 +22,12 @@
 # reviewer), not "release", which admits tags only: the first run by hand,
 # from main, was refused by that rule before it started.
 #
+# One build makes the image for amd64 and arm64, under one tag. v0.16.0
+# shipped amd64 only, so `docker run` on an Apple Silicon Mac answered "no
+# matching manifest for linux/arm64" — the first thing most people trying
+# it would have seen. arm64 is built under QEMU, so the Dockerfile's tests
+# run on both architectures, as the image it ships for each.
+#
 # A package created from this public repository is public, so the
 # organisation must allow public packages to be created, or the first push
 # is answered "denied" (which is what happened to v0.16.0).
@@ -87,6 +93,14 @@ jobs:
           ref: refs/tags/v${{ inputs.version }}
           persist-credentials: false
 
+      - name: Emulate arm64
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      # The default docker driver cannot build for two platforms at once.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Build, test and push
         id: push
         env:
@@ -96,18 +110,22 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lyntway"
           revision=$(git rev-parse HEAD)
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build --build-arg VERSION="$VERSION" \
+          # --provenance=false: buildx would otherwise add its own attestation
+          # manifests to the index, which show as an "unknown/unknown" platform;
+          # the provenance this image carries is the attestation below.
+          if ! docker buildx build --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$VERSION" \
             --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$revision" \
             --label org.opencontainers.image.version="$VERSION" \
             --label org.opencontainers.image.licenses=Apache-2.0 \
-            -t "$image:$VERSION" .
-          if ! docker push "$image:$VERSION"; then
-            echo "::error::the registry refused $image:$VERSION. If the package does not exist yet, the organisation must allow public packages to be created (Settings → Packages); if it exists, it must grant this repository write under Manage Actions access."
+            --provenance=false --metadata-file "$RUNNER_TEMP/build.json" \
+            -t "$image:$VERSION" --push .; then
+            echo "::error::building or pushing $image:$VERSION failed. If the log above ends in a test, the tagged tree fails its own tests. If the registry answered \"denied\": when the package does not exist yet, the organisation must allow public packages to be created (Settings → Packages); when it does, it must grant this repository write under Manage Actions access."
             exit 1
           fi
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$VERSION")
-          digest="${digest#*@}"
+          # The index's digest, which both architectures resolve through.
+          digest=$(jq -r '."containerimage.digest" // empty' "$RUNNER_TEMP/build.json")
           case "$digest" in sha256:*) ;; *) echo "::error::no digest for $image:$VERSION after the push ($digest)"; exit 1 ;; esac
           echo "name=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"

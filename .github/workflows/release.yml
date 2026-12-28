@@ -19,7 +19,8 @@
 #   image   the Community Edition container (image.yml), pushed to ghcr.io with provenance.
 #
 # Names and layout are exactly what they have always been —
-# lyntway_<version>_<os>_<arch>.tar.gz|zip, four binaries flat at the root —
+# lyntway_<version>_<os>_<arch>.tar.gz|zip, four binaries flat at the root
+# (with LICENSE and THIRD_PARTY_NOTICES.md beside them from the release after 0.16.0) —
 # because the npm installer, the Homebrew formula and the curl installer all
 # read them, and renaming either breaks every install.
 #
@@ -404,6 +405,10 @@ jobs:
             mkdir -p "$RUNNER_TEMP/wcmp/s-$arch" "$RUNNER_TEMP/wcmp/u-$arch"
             unzip -q "$RUNNER_TEMP/dist/$a" -d "$RUNNER_TEMP/wcmp/s-$arch"
             unzip -q "$RUNNER_TEMP/dist-unsigned/$a" -d "$RUNNER_TEMP/wcmp/u-$arch"
+            for doc in LICENSE THIRD_PARTY_NOTICES.md; do
+              cmp -s "$RUNNER_TEMP/wcmp/s-$arch/$doc" "$RUNNER_TEMP/wcmp/u-$arch/$doc" || {
+                echo "::error::windows/$arch $doc differs between the signed and the reproducible build"; exit 1; }
+            done
             for exe in "$RUNNER_TEMP/wcmp/s-$arch"/*.exe; do
               name=$(basename "$exe")
               if ! go run scripts/releasetool.go pecmp "$exe" "$RUNNER_TEMP/wcmp/u-$arch/$name"; then
@@ -425,8 +430,15 @@ jobs:
             mkdir -p "$RUNNER_TEMP/cmp/s-$arch" "$RUNNER_TEMP/cmp/u-$arch"
             tar -xzf "$RUNNER_TEMP/dist/$a" -C "$RUNNER_TEMP/cmp/s-$arch"
             tar -xzf "$RUNNER_TEMP/dist-unsigned/$a" -C "$RUNNER_TEMP/cmp/u-$arch"
-            for bin in "$RUNNER_TEMP/cmp/s-$arch"/*; do
-              name=$(basename "$bin")
+            # The programs by name, not every file: the archive also carries
+            # LICENSE and THIRD_PARTY_NOTICES.md, which are not Mach-O and
+            # must instead be the same bytes in both builds.
+            for doc in LICENSE THIRD_PARTY_NOTICES.md; do
+              cmp -s "$RUNNER_TEMP/cmp/s-$arch/$doc" "$RUNNER_TEMP/cmp/u-$arch/$doc" || {
+                echo "::error::darwin/$arch $doc differs between the signed and the reproducible build"; exit 1; }
+            done
+            for name in lyntway lyntway-verify lyntway-mcp lyntway-dbgateway; do
+              bin="$RUNNER_TEMP/cmp/s-$arch/$name"
               if ! go run scripts/releasetool.go machocmp "$bin" "$RUNNER_TEMP/cmp/u-$arch/$name"; then
                 echo "::error::darwin/$arch $name is not the reproducible build's code under its signature"
                 exit 1

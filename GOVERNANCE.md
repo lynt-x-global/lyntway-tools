@@ -26,12 +26,11 @@ the reason, rather than left open.
 
 ## Commitments
 
-- **Licence.** Everything here is Apache-2.0. A licence-permanence pledge
-  (`PLEDGE.md`) is drafted and awaits the founder's approval. Until it is
-  published, this line is the only commitment made here.
-- **Contributor License Agreement.** A CLA, a licence grant and not an
-  assignment, is drafted and awaits approval. Until it is in place, pull
-  requests are reviewed but not applied.
+- **Licence.** Everything here is Apache-2.0, and [PLEDGE.md](PLEDGE.md)
+  is our public commitment that it stays that way.
+- **Contributor License Agreement.** [CLA.md](CLA.md), a licence grant and
+  not an assignment, agreed once per author through a pull request comment.
+  Companies sign [CLA-CORPORATE.md](CLA-CORPORATE.md).
 - **No telemetry.** The tools and the Community Edition send nothing about
   you or your machine. They contact the network only to reach the
   providers you route to, or when you sign in.

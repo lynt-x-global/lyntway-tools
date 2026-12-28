@@ -25,8 +25,11 @@
 # One build makes the image for amd64 and arm64, under one tag. v0.16.0
 # shipped amd64 only, so `docker run` on an Apple Silicon Mac answered "no
 # matching manifest for linux/arm64" — the first thing most people trying
-# it would have seen. arm64 is built under QEMU, so the Dockerfile's tests
-# run on both architectures, as the image it ships for each.
+# it would have seen. Each architecture is built on a runner of its own
+# architecture, so the Dockerfile's tests run natively on both, and a third
+# job joins the two images under the version tag. QEMU was tried first: the
+# detect tests, about a minute and a half on arm64 hardware, hit go test's
+# ten-minute limit under emulation, and nothing was pushed.
 #
 # A package created from this public repository is public, so the
 # organisation must allow public packages to be created, or the first push
@@ -52,21 +55,28 @@ permissions:
   contents: read
 
 jobs:
-  image:
-    name: Container image
-    runs-on: ubuntu-latest
+  build:
+    name: Image (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     # Its own environment, not "release": that one admits only tags, because
     # it is where npm publishing and the signed release are approved, and a
     # run started by hand comes from main. "image" admits main and v* tags,
-    # holds no secrets, and needs the same reviewer's approval.
+    # holds no secrets, and needs the same reviewer's approval — given once
+    # for both architectures.
     environment: image
     permissions:
       contents: read
-      packages: write       # to push to ghcr.io under this organisation
-      id-token: write       # the OIDC token the provenance attestation is signed with
-      attestations: write   # to store that attestation
+      packages: write       # to push the architecture's image, by digest
     env:
       VERSION: ${{ inputs.version }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - name: The version names a release
         env:
@@ -93,16 +103,11 @@ jobs:
           ref: refs/tags/v${{ inputs.version }}
           persist-credentials: false
 
-      - name: Emulate arm64
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
-
-      # The default docker driver cannot build for two platforms at once.
+      # Pushing an image by digest alone, with no tag, needs a buildx builder;
+      # the default docker driver cannot.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build, test and push
-        id: push
+      - name: Build, test and push by digest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -110,26 +115,75 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lyntway"
           revision=$(git rev-parse HEAD)
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          # --provenance=false: buildx would otherwise add its own attestation
-          # manifests to the index, which show as an "unknown/unknown" platform;
-          # the provenance this image carries is the attestation below.
-          if ! docker buildx build --platform linux/amd64,linux/arm64 \
+          # Untagged, so nobody can pull one architecture by a name that looks
+          # like a release; the join job tags the pair. --provenance=false:
+          # buildx would otherwise add attestation manifests that show as an
+          # "unknown/unknown" platform; the image's provenance is the
+          # attestation the join job makes.
+          if ! docker buildx build --platform "linux/$ARCH" \
             --build-arg VERSION="$VERSION" \
             --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$revision" \
             --label org.opencontainers.image.version="$VERSION" \
             --label org.opencontainers.image.licenses=Apache-2.0 \
             --provenance=false --metadata-file "$RUNNER_TEMP/build.json" \
-            -t "$image:$VERSION" --push .; then
-            echo "::error::building or pushing $image:$VERSION failed. If the log above ends in a test, the tagged tree fails its own tests. If the registry answered \"denied\": when the package does not exist yet, the organisation must allow public packages to be created (Settings → Packages); when it does, it must grant this repository write under Manage Actions access."
+            --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" .; then
+            echo "::error::building or pushing the $ARCH image failed. If the log above ends in a test, the tagged tree fails its own tests. If the registry answered \"denied\": when the package does not exist yet, the organisation must allow public packages to be created (Settings → Packages); when it does, it must grant this repository write under Manage Actions access."
             exit 1
           fi
-          # The index's digest, which both architectures resolve through.
           digest=$(jq -r '."containerimage.digest" // empty' "$RUNNER_TEMP/build.json")
-          case "$digest" in sha256:*) ;; *) echo "::error::no digest for $image:$VERSION after the push ($digest)"; exit 1 ;; esac
+          case "$digest" in sha256:*) ;; *) echo "::error::no digest for the $ARCH image after the push ($digest)"; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/digest"
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/digest/$ARCH"
+          echo "::notice::pushed the $ARCH image ($digest) from $revision"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digest/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: Container image
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write       # to tag the pair under the version
+      id-token: write       # the OIDC token the provenance attestation is signed with
+      attestations: write   # to store that attestation
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digest
+
+      - name: Tag both architectures as the version
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lyntway"
+          amd64=$(cat "$RUNNER_TEMP/digest/amd64"); arm64=$(cat "$RUNNER_TEMP/digest/arm64")
+          for d in "$amd64" "$arm64"; do
+            case "$d" in sha256:*) ;; *) echo "::error::a build left no digest ($d)"; exit 1 ;; esac
+          done
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$image:$VERSION" "$image@$amd64" "$image@$arm64"
+          digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          platforms=$(docker buildx imagetools inspect "$image:$VERSION" --raw | jq -r '[.manifests[].platform | .os + "/" + .architecture] | sort | join(" ")')
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::$image:$VERSION lists \"$platforms\", not linux/amd64 and linux/arm64"; exit 1
+          fi
+          case "$digest" in sha256:*) ;; *) echo "::error::no digest for $image:$VERSION ($digest)"; exit 1 ;; esac
           echo "name=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "::notice::pushed $image:$VERSION ($digest) from $revision"
+          echo "::notice::tagged $image:$VERSION ($digest): $platforms"
 
       - name: Build provenance for the image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

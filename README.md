@@ -487,4 +487,6 @@ not in this repository. <https://lyntway.com>
 ## Licence
 
 Apache-2.0. Generated from the Lyntway source tree; issues and pull
-requests are welcome here and are applied upstream.
+requests are welcome here and are applied upstream. What we promise about
+the open code is in [PLEDGE.md](PLEDGE.md); contributors agree to the
+[CLA](CLA.md) once, and keep their copyright.

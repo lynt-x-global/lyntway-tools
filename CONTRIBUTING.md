@@ -11,12 +11,16 @@ closed with a link to the release that contains it. **Your commit keeps
 your name:** it is applied with you as author, or with a
 `Co-authored-by:` trailer when it had to be adapted.
 
-Before your first pull request is applied you will be asked to sign a
-Contributor License Agreement, once, through a bot comment on the pull
-request. It lets us ship your change in the hosted service as well as
-here; the code you contribute stays under this repository's licence. **The
-agreement's text is awaiting approval and is not yet published**, so pull
-requests are reviewed now and applied once it is.
+Before your first pull request is applied, each author agrees to the
+[Contributor License Agreement](CLA.md), once. A bot comments on the pull
+request with the sentence to post. You keep your copyright: the agreement
+is a licence, which lets us ship your change in the hosted service as well
+as here, and it commits us in writing to keeping your contribution
+available under this repository's licence ([PLEDGE.md](PLEDGE.md)). Your
+GitHub username and that comment are recorded publicly; section 13 of the
+agreement says what is kept and why. If your employer owns what you write,
+it signs the [Corporate CLA](CLA-CORPORATE.md) instead of, or as well as,
+you agreeing.
 
 ## Before you open one
 

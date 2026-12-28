@@ -1,0 +1,72 @@
+name: CLA
+
+# Every pull request here is applied upstream, into the source the hosted
+# service is built from, so each author must have agreed to CLA.md first.
+# This records that agreement as a comment on the pull request and a line in
+# signatures/cla-v1.json on the cla-signatures branch.
+#
+# pull_request_target, because a pull request from a fork gets a read-only
+# token under pull_request and could neither comment nor set the status. It
+# is safe here only because nothing from the pull request is checked out or
+# run: the job has no checkout step and reads the pull request through the
+# API alone. Never add a checkout to this file.
+#
+# contributor-assistant/github-action was archived in March 2026. It is
+# pinned to the v2.6.1 commit, which still works and which other projects
+# still run; an archived action cannot change under the pin, and it is
+# replaced if it ever stops working.
+on: # zizmor: ignore[dangerous-triggers] no checkout; the pull request is read through the API only
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  # One writer at a time to the signatures file: two people signing at once
+  # would otherwise race on the same commit.
+  group: cla-signatures
+  cancel-in-progress: false
+
+jobs:
+  cla:
+    # contains() ignores case, and the action compares the trimmed,
+    # lower-cased comment to the sentence exactly, so a signature typed with
+    # a capital or a trailing newline still starts the job and still counts.
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+       (contains(github.event.comment.body, 'recheck') ||
+        contains(github.event.comment.body, 'I have read the CLA and I agree to it')))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write        # re-run the pull request's check after a signature
+      contents: write       # commit the signature to the cla-signatures branch
+      pull-requests: write  # comment on the pull request
+      statuses: write       # set the CLA status
+    steps:
+      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env: # zizmor: ignore[archived-uses] pinned on purpose, see the header
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/lynt-x-global/lyntway-tools/blob/main/CLA.md
+          path-to-signatures: signatures/cla-v1.json
+          branch: cla-signatures
+          # The maintainers' account publishes this repository; bots open
+          # dependency updates. Corporate CLA contributors are added here
+          # when their company's agreement arrives (CLA-CORPORATE.md).
+          allowlist: LyntXGlobal,dependabot[bot],github-actions[bot]
+          custom-pr-sign-comment: I have read the CLA and I agree to it.
+          custom-notsigned-prcomment: >-
+            Thank you for this. Before it can be applied, each author needs to
+            agree to the [Contributor License Agreement](https://github.com/lynt-x-global/lyntway-tools/blob/main/CLA.md),
+            once. You keep your copyright; the agreement gives Lynt-X a licence
+            and commits us to keeping your contribution open
+            ([PLEDGE.md](https://github.com/lynt-x-global/lyntway-tools/blob/main/PLEDGE.md)).
+            Your GitHub username and this comment are recorded publicly
+            (section 13). To agree, post this comment exactly:
+          custom-allsigned-prcomment: Every author has agreed to the CLA. Thank you.
+          # These pull requests are closed after being applied upstream, not
+          # merged here, so locking on merge would never fire anyway.
+          lock-pullrequest-aftermerge: false

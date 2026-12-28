@@ -139,6 +139,12 @@ func TestNobodyIsToldToNpxAnUnregisteredName(t *testing.T) {
 			if p != root && skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
+			// The packages that register those names, so the bare form
+			// reaches us once they are published. Everything else keeps
+			// `-p lyntway`, which works whether or not they are.
+			if filepath.ToSlash(p) == root+"/packages/npm-names" {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !texts[filepath.Ext(p)] {

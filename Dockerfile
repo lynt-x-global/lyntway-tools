@@ -29,10 +29,17 @@ RUN go test ./govern/ ./guardrail/ ./receipt/ ./detect/ ./tokenize/ ./cmd/lyntwa
  && go test -run 'TestCE|TestProxy' ./cmd/lyntway/ \
  && go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/lyntway ./cmd/lyntway \
  && go build -trimpath -ldflags "-s -w" -o /out/lyntway-verify ./cmd/lyntway-verify \
- && mkdir -p /out/data
+ && mkdir -p /out/data /out/doc \
+ && cp LICENSE /out/doc/ \
+ && if [ -f THIRD_PARTY_NOTICES.md ]; then cp THIRD_PARTY_NOTICES.md /out/doc/; \
+    else cp scripts/mirror-files/THIRD_PARTY_NOTICES.md /out/doc/; fi
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/lyntway /out/lyntway-verify /usr/local/bin/
+# The licence and the notices Go's licence asks a binary distribution to
+# carry. At the root in the public repository; in this one the notices are
+# kept with the other files the mirror publishes, hence the fallback above.
+COPY --from=build /out/doc /usr/share/doc/lyntway
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 ENV LYNTWAY_LISTEN=0.0.0.0:8080 \
     LYNTWAY_DATA=/data \

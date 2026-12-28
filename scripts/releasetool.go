@@ -122,6 +122,22 @@ func parseEpoch(s string) (time.Time, error) {
 	return time.Unix(n, 0).UTC(), nil
 }
 
+// archiveDocuments are the only members that are not programs: the licence
+// and the third-party notices, which BSD-3 (Go's own licence) asks to travel
+// with a binary distribution. Named exactly, so that anything else in an
+// archive is still treated as a binary and still has to prove it is one.
+var archiveDocuments = map[string]bool{"LICENSE": true, "THIRD_PARTY_NOTICES.md": true}
+
+// memberMode is 0755 for a program and 0644 for a document: a licence file
+// that arrives executable is a small thing that reads as carelessness in the
+// one place a reviewer looks for care.
+func memberMode(name string) int64 {
+	if archiveDocuments[name] {
+		return 0o644
+	}
+	return 0o755
+}
+
 // member returns the file's bytes after checking it is a plain file named
 // by a bare name. Archives are flat: a wrapping directory breaks the
 // Homebrew formula's bin.install and the npm installer's lookup.
@@ -140,7 +156,8 @@ func member(dir, name string) ([]byte, error) {
 }
 
 // writeTar writes a gzipped ustar archive whose every header field is fixed
-// by its arguments: no owner names, ids zero, one mtime, mode 0755. Members
+// by its arguments: no owner names, ids zero, one mtime, mode 0755 (0644 for
+// the documents in archiveDocuments). Members
 // are written in the order given, which the caller fixes, rather than in
 // directory order, which the filesystem fixes.
 func writeTar(out string, mtime time.Time, dir string, names []string) error {
@@ -161,7 +178,7 @@ func writeTar(out string, mtime time.Time, dir string, names []string) error {
 			Typeflag: tar.TypeReg,
 			Name:     name,
 			Size:     int64(len(body)),
-			Mode:     0o755,
+			Mode:     memberMode(name),
 			ModTime:  mtime,
 			Format:   tar.FormatUSTAR,
 		}
@@ -197,7 +214,7 @@ func writeZip(out string, mtime time.Time, dir string, names []string) error {
 		// the zip is unpacked on macOS and Linux by people moving a
 		// Windows build around, and a file that arrives without it reads
 		// as a broken release.
-		hdr.SetMode(0o755)
+		hdr.SetMode(os.FileMode(memberMode(name)))
 		w, err := zw.CreateHeader(hdr)
 		if err != nil {
 			return err
@@ -435,6 +452,12 @@ func writeSBOM(out, version string, created time.Time, dist string) error {
 			return fmt.Errorf("%s: %w", a, err)
 		}
 		for _, b := range bins {
+			if archiveDocuments[b.name] {
+				// Text, not software: it has no build information to
+				// describe, and the archive's own entry already pins its
+				// bytes by digest.
+				continue
+			}
 			info, err := buildinfo.Read(bytes.NewReader(b.body))
 			if err != nil {
 				return fmt.Errorf("%s/%s carries no Go build information, so nothing can be said about what it links: %w", a, b.name, err)

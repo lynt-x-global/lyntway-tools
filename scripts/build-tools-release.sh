@@ -9,7 +9,7 @@
 # # What it builds
 #
 # Four binaries — lyntway, lyntway-verify, lyntway-mcp, lyntway-dbgateway —
-# for six platforms,
+# for six platforms, with LICENSE and THIRD_PARTY_NOTICES.md beside them,
 # flat in the archive, version in the filename. Both of those shapes are from
 # this project's release history: a wrapping directory breaks the Homebrew
 # formula's bin.install, and an unversioned filename makes two downloads
@@ -259,6 +259,17 @@ build() {
     notarized=1
   fi
 
+  # The licence and the notices go in after signing and notarisation, which
+  # are for programs, and before packing. Go's licence (BSD-3) asks that a
+  # binary distribution reproduce its notice in the materials provided with
+  # it, and the archive is those materials. Missing either is a refusal, not
+  # an archive quietly shipped without it.
+  for doc in LICENSE THIRD_PARTY_NOTICES.md; do
+    [ -f "$MIRROR/$doc" ] || { echo "the mirror has no $doc; refusing to build an archive without it" >&2; exit 1; }
+    cp "$MIRROR/$doc" "$stage/$doc"
+    members="$members $doc"
+  done
+
   # Members named rather than passed as ".", so the archive carries no "./"
   # entries. That is the shape Homebrew consumes today; "." almost certainly
   # extracts the same, and "almost certainly" is how this project shipped a
@@ -324,7 +335,7 @@ echo
 # lyntway-mcp.exe in it: the release page was complete, the checksums were
 # right, and `lyntway init` wrote an MCP config naming a binary that was
 # not there. Nothing failed. A check somebody has to read is not a check.
-echo "== every archive is flat and carries every tool =="
+echo "== every archive is flat and carries every tool, the licence and the notices =="
 shape_ok=1
 for f in lyntway_${VERSION}_*.tar.gz lyntway_${VERSION}_*.zip; do
   case "$f" in
@@ -335,6 +346,12 @@ for f in lyntway_${VERSION}_*.tar.gz lyntway_${VERSION}_*.zip; do
   for cmd in $CMDS; do
     if ! printf '%s\n' "$listing" | grep -qx "${cmd}${suffix}"; then
       echo "  ERROR: $f does not carry ${cmd}${suffix} at the archive root" >&2
+      shape_ok=0
+    fi
+  done
+  for doc in LICENSE THIRD_PARTY_NOTICES.md; do
+    if ! printf '%s\n' "$listing" | grep -qx "$doc"; then
+      echo "  ERROR: $f does not carry $doc at the archive root" >&2
       shape_ok=0
     fi
   done

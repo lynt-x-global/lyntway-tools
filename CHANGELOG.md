@@ -2,7 +2,9 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
-## [0.17.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.17.0) — 2026-12-30
+## [0.17.1](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.17.1) — 2026-12-30
+
+The v0.17.0 tag exists but was never released: its build stopped at the signature check, which read the new LICENSE and THIRD_PARTY_NOTICES.md in the macOS archives as unsigned binaries. Nothing was signed or published under 0.17.0. The check now skips those two files by name, and 0.17.1 is the same release with that fix.
 
 The first run is one screen and one next step, and the scanner now reads keys the way the gateway does. One behaviour changes on upgrade; it is listed first.
 

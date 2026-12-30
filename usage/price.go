@@ -17,7 +17,10 @@ import (
 
 // Price is what somebody said a million tokens cost them.
 type Price struct {
-	Upstream           string  `json:"upstream"`
+	Upstream string `json:"upstream"`
+	// Model is set on a price typed for one model rather than a route.
+	// Absent on a route price, which covers every model on its route.
+	Model              string  `json:"model,omitempty"`
 	PricePerMillionIn  float64 `json:"price_per_million_in"`
 	PricePerMillionOut float64 `json:"price_per_million_out"`
 

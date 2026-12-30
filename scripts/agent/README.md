@@ -61,26 +61,56 @@ known for the caller's own processes without root. Server mode reads
 `/srv`, `/opt`, `/var/www`, `/app`, `/home`, `/root` and
 `/etc/systemd/system`, and sees only what the user it runs as may read.
 
-## Code signing, still to do
+## The enforcing agent, from an RMM
 
-The binaries are not code-signed. A fleet rollout needs:
+The agent that governs traffic on the machine (`lyntway device`) enrols
+with a key from the console. For one laptop that is a single-use token
+that lives five minutes. For a fleet it is a **fleet key**: Machines ›
+Enrol › Fleet keys, one value that enrols any number of machines until it
+is revoked. Each machine still receives a key of its own at enrolment, so
+revoking the fleet key stops new enrolments and leaves every enrolled
+machine running; retiring a machine is what stops one.
 
-- **macOS: an Apple Developer ID Application certificate, and
-  notarization.** Sign `lyntway` with the hardened runtime
-  (`codesign --options runtime --timestamp`), submit it with
-  `xcrun notarytool`, and ship it inside a signed `.pkg` (Developer ID
-  Installer certificate) with the ticket stapled. Without that, Gatekeeper
-  blocks a binary that arrived through a browser, and MDMs (Jamf, Kandji,
-  Intune) cannot allow-list it by Team ID. A binary fetched by `curl` from
-  a script carries no quarantine flag and runs unsigned, which is why the
-  script works today and why that is not a reason to skip signing.
-- **Windows: an Authenticode code-signing certificate**, ideally EV so
-  SmartScreen reputation is immediate. Sign `lyntway.exe` with
-  `signtool sign /tr <RFC 3161 timestamp URL> /td sha256 /fd sha256`.
-  Unsigned, SmartScreen warns and many EDR products quarantine or flag it.
-- **Linux:** no platform signing; the release's `SHA256SUMS` (ideally
-  itself signed, e.g. with cosign or minisign) is the check.
+Like the reporting key, it goes in the environment and never on the
+command line. `lyntway device` refuses a fleet key passed as `--key`.
 
-Both certificates belong to the company, not a person, and the private
-keys should live in an HSM or a cloud signing service rather than on a
-build machine.
+```bash
+# from the RMM's script runner, as the person who uses the machine
+export LYNTWAY_ENROLL_KEY='<from the RMM secret store>'
+lyntway device --no-proxy
+```
+
+`lyntway device` installs for the user it runs as, in that user's home.
+An RMM that runs scripts as root or SYSTEM must run it as the signed-in
+user (on macOS, `launchctl asuser "$uid" sudo -u "$user" -E lyntway
+device --no-proxy`); run as root it enrols root, whose traffic is not the
+traffic anybody wanted governed.
+
+`--no-proxy` is the safe first rollout: the agent enrols and reports, and
+the system proxy stays off until somebody has confirmed its certificate is
+trusted on that machine.
+
+## Code signing
+
+What is signed today, said exactly:
+
+- **The `lyntway` binary** — what `install.sh` and `install.ps1` download
+  from a lyntway-tools release, and what runs `lyntway agent` — **has been
+  signed since v0.15.0** (25 December 2026): on macOS with a Developer ID
+  Application certificate, hardened runtime, and notarised by Apple; on
+  Windows with Authenticode and an RFC 3161 timestamp, so the signature
+  outlives the certificate. Each release publishes `signing.json` beside
+  `SHA256SUMS` saying what was done (`scripts/build-tools-release.sh`).
+  Linux binaries carry no platform signature; `SHA256SUMS` is the check.
+- **The enforcing agent served at `/dl/on-device/`** is built inside the
+  service image, in a stage with no signing identity, and is **not
+  OS-signed** unless the deployment sets `LYNTWAY_AGENT_BIN_CDN` to a
+  signed, published set.
+  `install.sh` reads that set's `signing.json`, verifies the signature
+  with `codesign` when it claims one, refuses to install over a signature
+  that does not verify, and prints a warning when there is none.
+
+Still to do: neither binary ships inside a signed `.pkg` (Developer ID
+Installer) or an MSI, which is the shape Jamf, Kandji and Intune prefer to
+deploy, and the enforcing agent has no signed set published by default.
+The signing runbook is `docs/SIGNING.md`.

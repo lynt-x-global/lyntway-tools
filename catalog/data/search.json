@@ -295,17 +295,6 @@
     "doc": "https://hyperbrowser.ai/docs/reference/api-reference"
   },
   {
-    "name": "airtop",
-    "url": "https://api.airtop.ai",
-    "vertical": "search",
-    "surface": "http",
-    "auth_scheme": "bearer",
-    "probe_path": "/api/v1/sessions",
-    "label": "Airtop",
-    "note": "Airtop's cloud browser API: sessions, windows and the page content it extracts. The extracted content comes back through this address, so it is inspected before it reaches an agent.",
-    "doc": "https://docs.airtop.ai/api-reference/airtop-api/sessions/list"
-  },
-  {
     "name": "notte",
     "url": "https://api.notte.cc",
     "vertical": "search",

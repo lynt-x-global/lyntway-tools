@@ -5,7 +5,11 @@ allowed-tools: Bash(npx lyntway scan:*)
 
 Run `npx lyntway scan` in the current directory (add `--staged` if the user
 asked only about what is about to be committed) and report what it found:
-the file, the line and what kind of key it is.
+the file, the line and what kind of key it is. When a finding says it was
+found after decoding (base64, hex, escapes, invisible characters), say so:
+the line shows an encoded blob, not a key, and the user needs to know the
+blob is the key before they will rotate it. Do not decode it yourself to
+show them.
 
 Never print a key's value, and never write one into a file, a commit
 message or another tool call.

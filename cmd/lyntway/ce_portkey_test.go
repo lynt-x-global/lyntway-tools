@@ -68,3 +68,23 @@ func TestCEPortkeySubstitutesAndPutsBack(t *testing.T) {
 		t.Errorf("the webhook chain does not verify: %v", err)
 	}
 }
+
+// An oversized check says so, rather than calling the payload malformed:
+// Portkey passes the call either way unless the check sets failOnError,
+// and the message is the only thing its user sees.
+func TestCEPortkeyOversizedCheckSaysWhatToFix(t *testing.T) {
+	proxyHome(t)
+	up := newRecordingUpstream(t)
+	srv, _ := startCE(t, t.TempDir(), up.URL, ceOptions{})
+	big := strings.Repeat("a", maxProxyBody+1)
+	resp, err := http.Post(srv.URL+"/v1/guardrail", "application/json",
+		strings.NewReader(`{"request":{"json":{"messages":[{"role":"user","content":"`+big+`"}]}},"eventType":"beforeRequestHook"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(raw), "send it by URL") {
+		t.Errorf("an oversized check was answered %d: %s", resp.StatusCode, raw)
+	}
+}

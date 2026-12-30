@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // The list price table: what providers publish, so a spend page can say
@@ -31,7 +32,15 @@ import (
 //     counted and said to be unpriced, or, for a cached part of input with
 //     no cached rate, priced at the full input rate and said to be so.
 //   - The file is JSON, edited by hand and versioned in git, so a price
-//     change is a reviewed diff with a date on it.
+//     change is a reviewed diff with a date on it. Each row names the page
+//     it was read from and the day somebody last checked it there, because
+//     a table-wide date said every row was checked that day when only the
+//     rows that changed had been. A row with no date of its own falls back
+//     to the table's as-of date, which is what every row claimed before.
+//   - Nothing writes this file but a person. cmd/lyntway-pricecheck
+//     compares it with community feeds once a week and opens an issue
+//     listing the differences; a feed is a reason to go and read the
+//     provider's page, never a price.
 
 //go:embed listprices.json
 var listPricesJSON []byte
@@ -69,6 +78,15 @@ type ListPrice struct {
 	// ContextTiered says the provider charges more above a long-context
 	// threshold; the short-context price is the one here.
 	ContextTiered bool `json:"context_tiered,omitempty"`
+	// CacheRead is this model's cache read rate where the provider prices
+	// it apart from its cache rule: Anthropic reads Opus 5.5 from cache at
+	// 0.05 times input, not the 0.1 its rule says, and applying the rule
+	// to every row overstated those reads by double.
+	CacheRead *float64 `json:"cache_read,omitempty"`
+	// Source is the provider page the row was read from, and Checked the
+	// day (YYYY-MM-DD) somebody last read it there.
+	Source  string `json:"source,omitempty"`
+	Checked string `json:"checked,omitempty"`
 }
 
 var listPrices = mustListPrices(listPricesJSON)
@@ -101,10 +119,26 @@ func parseListPrices(raw []byte) (ListPriceTable, error) {
 		if err := ValidPrice(Price{PricePerMillionIn: m.Input, PricePerMillionOut: m.Output}); err != nil {
 			return t, fmt.Errorf("usage: listprices.json: %s: %w", m.Model, err)
 		}
-		if m.CachedInput != nil {
-			if err := ValidPrice(Price{PricePerMillionIn: *m.CachedInput}); err != nil {
-				return t, fmt.Errorf("usage: listprices.json: %s cached input: %w", m.Model, err)
+		for what, v := range map[string]*float64{"cached input": m.CachedInput, "cache read": m.CacheRead} {
+			if v == nil {
+				continue
 			}
+			if err := ValidPrice(Price{PricePerMillionIn: *v}); err != nil {
+				return t, fmt.Errorf("usage: listprices.json: %s %s: %w", m.Model, what, err)
+			}
+		}
+		if m.Checked != "" {
+			if _, err := time.Parse("2006-01-02", m.Checked); err != nil {
+				return t, fmt.Errorf("usage: listprices.json: %s: checked %q is not a YYYY-MM-DD date", m.Model, m.Checked)
+			}
+			// A row checked after the table's own date would print a later
+			// date than the table admits to.
+			if m.Checked > t.AsOf {
+				return t, fmt.Errorf("usage: listprices.json: %s was checked on %s, after the table's as_of %s", m.Model, m.Checked, t.AsOf)
+			}
+		}
+		if m.Source != "" && !strings.HasPrefix(m.Source, "https://") {
+			return t, fmt.Errorf("usage: listprices.json: %s: source must be an https address", m.Model)
 		}
 	}
 	for p, r := range t.CacheRules {
@@ -125,6 +159,10 @@ var datedSuffix = regexp.MustCompile(`(-\d{4}-\d{2}-\d{2}|-\d{8}|@\d{8})$`)
 func normalModel(model string) string {
 	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
 }
+
+// NormalModel is the name a typed model price is stored and matched
+// under: lower case, trimmed, without Gemini's "models/" prefix.
+func NormalModel(model string) string { return normalModel(model) }
 
 // CanonicalModel is a model's name without a "models/" prefix (Gemini) and
 // without a dating suffix.
@@ -156,6 +194,25 @@ func (t ListPriceTable) Lookup(model string) (ListPrice, bool) {
 	return ListPrice{}, false
 }
 
+// CheckedOn is the day a row was last read on its provider's page: its
+// own date where it has one, else the table's.
+func (t ListPriceTable) CheckedOn(p ListPrice) string {
+	if p.Checked != "" {
+		return p.Checked
+	}
+	return t.AsOf
+}
+
+// RowBasis is the basis for one row's estimate, with that row's own date
+// and page.
+func (t ListPriceTable) RowBasis(p ListPrice) string {
+	b := "estimate at the provider's list price, checked " + t.CheckedOn(p)
+	if p.Source != "" {
+		b += " at " + p.Source
+	}
+	return b + " (table " + t.Version + "); not a provider figure or an invoice"
+}
+
 // EstimateBasis is printed beside every estimate made from the table.
 func (t ListPriceTable) EstimateBasis() string {
 	return "estimate at the provider's list price as of " + t.AsOf + " (table " + t.Version + "); not a provider figure or an invoice"
@@ -177,6 +234,9 @@ func (t ListPriceTable) Rate(p ListPrice) Rate {
 	r := Rate{In: p.Input, Out: p.Output, CachedIn: p.CachedInput, ContextTiered: p.ContextTiered}
 	if rule, ok := t.CacheRules[p.Provider]; ok {
 		read, write := p.Input*rule.ReadMultiplier, p.Input*rule.WriteMultiplier
+		if p.CacheRead != nil {
+			read = *p.CacheRead
+		}
 		r.CacheRead, r.CacheWrite = &read, &write
 	}
 	return r

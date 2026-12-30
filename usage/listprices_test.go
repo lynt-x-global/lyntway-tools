@@ -28,7 +28,7 @@ func TestADatedBuildIsPricedOnlyWhereThatIsDocumented(t *testing.T) {
 	// documents no inheritance, so an unpinned dated OpenAI build is
 	// unknown rather than priced as its alias.
 	for _, model := range []string{"gpt-4o-2024-05-13", "gpt-4o-2024-08-06", "gpt-4.1-2025-04-14",
-		"gpt-4o-audio-preview", "gpt-4o-realtime", "claude-sonnet-4-5-custom", "", "gpt-5.5", "my-azure-deployment"} {
+		"gpt-4o-audio-preview", "gpt-4o-realtime", "claude-sonnet-4-5-custom", "", "gemini-3.8-flash", "my-azure-deployment"} {
 		if p, ok := table.Lookup(model); ok {
 			t.Errorf("%s: priced as %+v; it must stay unknown", model, p)
 		}
@@ -70,6 +70,58 @@ func TestCostPricesEachKindOfTokenAndSaysWhatItCouldNot(t *testing.T) {
 	amount, unpriced, _ = Rate{In: 3, Out: 15}.Cost(Counts{Input: 1_000_000, CacheRead: 500, CacheWrite: 50})
 	if RoundMoney(amount) != 3 || unpriced != 550 {
 		t.Fatalf("unpriced cache tokens: %v %d", amount, unpriced)
+	}
+}
+
+// Every row says where it was read and when, and a row written before rows
+// carried a date still loads, at the table's date, which is what it
+// claimed before.
+func TestEveryRowCarriesItsSourceAndCheckedDate(t *testing.T) {
+	table := ListPrices()
+	for _, m := range table.Models {
+		if !strings.HasPrefix(m.Source, "https://") || m.Checked == "" {
+			t.Errorf("%s: source %q checked %q; every compiled-in row names its page and day", m.Model, m.Source, m.Checked)
+		}
+		if !strings.Contains(table.RowBasis(m), m.Checked) {
+			t.Errorf("%s: basis does not carry its date: %q", m.Model, table.RowBasis(m))
+		}
+	}
+	old, err := parseListPrices([]byte(`{"version":"v","as_of":"2026-12-13","currency":"USD","models":[{"provider":"openai","model":"a","input":1,"output":1}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := old.CheckedOn(old.Models[0]); got != "2026-12-13" {
+		t.Errorf("an undated row reads as checked %q, want the table's date", got)
+	}
+}
+
+func TestARowCheckedLaterThanItsTableOrFromAPlainAddressIsRefused(t *testing.T) {
+	for _, raw := range []string{
+		`{"version":"v","as_of":"2026-12-13","currency":"USD","models":[{"model":"a","input":1,"output":1,"checked":"2026-12-14"}]}`,
+		`{"version":"v","as_of":"2026-12-13","currency":"USD","models":[{"model":"a","input":1,"output":1,"checked":"13 Dec"}]}`,
+		`{"version":"v","as_of":"2026-12-13","currency":"USD","models":[{"model":"a","input":1,"output":1,"source":"http://example.com"}]}`,
+		`{"version":"v","as_of":"2026-12-13","currency":"USD","models":[{"model":"a","input":1,"output":1,"cache_read":-1}]}`,
+	} {
+		if _, err := parseListPrices([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+// Anthropic reads some models from cache at 0.05 times input, not the 0.1
+// its rule says; the row's own rate wins over the rule.
+func TestARowsOwnCacheReadRateWinsOverItsProvidersRule(t *testing.T) {
+	table := ListPrices()
+	p, ok := table.Lookup("claude-opus-5-5")
+	if !ok {
+		t.Fatal("claude-opus-5-5 is not in the table")
+	}
+	if r := table.Rate(p); r.CacheRead == nil || *r.CacheRead != 0.20 || *r.CacheWrite != 5 {
+		t.Fatalf("opus 5.5 cache rates: read %v write %v; want 0.20 and 5", r.CacheRead, r.CacheWrite)
+	}
+	p, _ = table.Lookup("claude-sonnet-4-5")
+	if r := table.Rate(p); RoundMoney(*r.CacheRead) != 0.3 {
+		t.Fatalf("a row with no rate of its own takes the rule: %v", *r.CacheRead)
 	}
 }
 

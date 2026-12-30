@@ -170,13 +170,39 @@ func isPublishable(v string) bool {
 	return strings.HasSuffix(v, ".apps.googleusercontent.com")
 }
 
+// publicByDesign is isPublishable plus the one publishable value that has
+// no prefix to recognise: Supabase's anon JWT, which the jwt rule already
+// refuses by its claims.
+//
+// Every rule that reads an Authorization header asks this, not
+// isPublishable alone. On 28 Dec 2026 bench/detect found that a publishable
+// key written as "Authorization: Bearer pk_live_…" — a curl line in shell
+// history, the commonest way one is pasted — was reported as
+// secret.http_authorization and blocked, for eleven of the vendors every
+// other rule here already treats as public. Two rules read that header, and
+// only one of them had been taught the prefixes; the anon JWT slipped past
+// both, because the jwt rule refused it and the header rules then claimed
+// it under their own class. A value its vendor prints in page JavaScript
+// does not become a secret by being put in a header.
+func publicByDesign(v string) bool {
+	return isPublishable(v) || (strings.Count(v, ".") == 2 && strings.HasPrefix(v, "eyJ") && !notPublishableJWT(v))
+}
+
 // plausibleBearer refuses what a header carries when it is not carrying a
 // credential: a publishable key, a placeholder, a word.
 func plausibleBearer(v string) bool {
-	if isPublishable(v) || namesItself(v) || wordyValue(v) {
+	if publicByDesign(v) || namesItself(v) || wordyValue(v) {
 		return false
 	}
 	return plausibleKeyedSecret(v)
+}
+
+// plausibleOpaqueBearer is the second header rule's check: the same
+// refusal of a value public by design, then the Microsoft rules' bar for
+// a random value, which accepts some opaque tokens plausibleBearer does
+// not.
+func plausibleOpaqueBearer(v string) bool {
+	return !publicByDesign(v) && plausibleSecretValue(v)
 }
 
 // basicCredential decodes an Authorization: Basic value and wants

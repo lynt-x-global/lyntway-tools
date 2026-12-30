@@ -2,6 +2,35 @@
 
 What changed in each release of the Lyntway tools. Each entry is a short summary; the full notes, archives and checksums are on the [release page](https://github.com/lynt-x-global/lyntway-tools/releases).
 
+## [0.17.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.17.0) — 2026-12-30
+
+The first run is one screen and one next step, and the scanner now reads keys the way the gateway does. One behaviour changes on upgrade; it is listed first.
+
+**Changed behaviour**
+
+- `lyntway login` asks before it sends the first scan's key types and counts, and the answer defaults to no: `[y/N]`. Only a typed "y" or "yes" sends it. Enter, an empty line, piped input and end of input all mean no, and a no says what stayed on the machine and how to send it later with `--send-scan`. No key value, file path or digest is ever sent.
+
+**First run**
+
+- `npx lyntway` on a new machine prints one summary over the project and the agent transcripts it reads (found N keys in M places, how many in each), under a ten-second budget, most recent files first. A read that stopped early or skipped files says so instead of reporting none. It ends on one line: `Next: lyntway login`.
+- After sign-in, the CLI points at the account's start page, where the machine appears as soon as it reports.
+
+**Scanning**
+
+- `lyntway scan` decodes before it matches, as the gateway always has: keys inside base64 (a Kubernetes Secret, for example), percent-encoding, `\u` escapes, with a zero-width space or a look-alike letter inside, or split across two string literals are now reported. On the project's own benchmark of 702 encoded and evasive keys, the CLI used to find 140; it now runs the same decoding scan as the gateway, which finds 691.
+- Ruleset `core-2026.12.28a`. Publishable keys sent in an `Authorization` header are no longer reported as secrets for the eleven vendors whose public keys every other rule already ignores (Stripe, Clerk, Supabase and others); a secret key in the same header still is. Korean resident numbers issued before 2020 and Spanish driving licences must now pass their check digit to be reported. New by-name rules for Azure ML endpoint keys, SignalR access keys, Azure webhook tokens, Bot Framework secrets and Azure DevOps tokens.
+- A custom term matches however its words are joined: "Falcon Ridge" also matches "Falcon-Ridge", "falcon_ridge" and a double space.
+
+**Connect and spend**
+
+- `lyntway connect` and `lyntway keys migrate` ask the server which providers it can route before moving anything, leave a key it cannot take where it is, and say why in a sentence, not an API error.
+- Session cost in the terminal uses the same list prices, and the same per-model prices you set, as the console's Spend page. A price for `gpt-4o` no longer applies to `gpt-4o-mini`.
+
+**Packaging**
+
+- Every release archive and the Community Edition image carry `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+- Catalog: seven entries the weekly address check failed were corrected or removed.
+
 ## [0.16.0](https://github.com/lynt-x-global/lyntway-tools/releases/tag/v0.16.0) — 2026-12-27
 
 The way into the CLI and the way out of it now do what they say. Two behaviours change on upgrade; they are listed first.

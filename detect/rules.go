@@ -13,7 +13,7 @@ import (
 // Bump it on ANY change to rule content. The digest will change regardless
 // and would expose an unbumped edit, but a stale version string makes a
 // receipt harder to interpret for anyone reading it later.
-const RulesetVersion = "core-2026.12.25a"
+const RulesetVersion = "core-2026.12.28a"
 
 // Classes detected by the default ruleset.
 const (

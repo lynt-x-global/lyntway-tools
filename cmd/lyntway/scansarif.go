@@ -192,7 +192,7 @@ func printScanSARIF(found []keyHit, version string) error {
 		results = append(results, sarifResult{
 			RuleID:  id,
 			Level:   "error",
-			Message: sarifText{Text: fmt.Sprintf("%s ending …%s. Revoke it; it is in every clone of this repository.", h.Label, h.Last4)},
+			Message: sarifText{Text: fmt.Sprintf("%s ending …%s. Revoke it; it is in every clone of this repository.", h.displayLabel(), h.Last4)},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
 					ArtifactLocation: sarifArtifact{URI: sarifURI(h.File)},

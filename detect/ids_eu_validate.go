@@ -1373,6 +1373,19 @@ func plausiblePassport(s string) bool { return plausibleDocument(s, 2) }
 // plausibleLicence is plausibleDocument with the driving-licence floor.
 func plausibleLicence(s string) bool { return plausibleDocument(s, 3) }
 
+// validESLicence is a Spanish licence: a DNI or NIE with its control
+// letter when it has that shape, and any plausible licence otherwise.
+func validESLicence(s string) bool {
+	n := strings.ToUpper(euCompact(s))
+	switch {
+	case len(n) == 9 && euAllDigits(n[:8]):
+		return validESDNI(n)
+	case len(n) == 9 && strings.IndexByte("XYZ", n[0]) >= 0 && euAllDigits(n[1:8]):
+		return validESNIE(n)
+	}
+	return plausibleLicence(s)
+}
+
 // validFRIDCard is the French identity card number: the twelve digits of
 // the cards issued until 2021, whose third and fourth are the month of
 // issue, or the nine letters and digits of the current card.

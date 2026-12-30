@@ -147,16 +147,17 @@ func apacIDRules() []Rule {
 		// The resident registration number: YYMMDD, a hyphen, a digit for
 		// sex and century, six more. Numbers issued before October 2020
 		// end in a mod-11 check digit; numbers issued since have a random
-		// tail and no check, so only the date and the sex digit can be
-		// checked, and the name is required. The written form alone is not
-		// enough either: YYMMDD-NNNNNNN is how Korean and Japanese shops
-		// number their orders.
+		// tail and no check, so the check is required only where the birth
+		// date says the number predates the change (see validRRN), and the
+		// name is required. The written form alone is not enough either:
+		// YYMMDD-NNNNNNN is how Korean and Japanese shops number their
+		// orders.
 		//
 		// Above the card rule: thirteen digits split six and seven pass
 		// Luhn one time in ten, and no card is printed in that grouping.
 		cuedRule("kr-rrn-labelled", ClassKRRRN,
 			cueSet{fold: []string{"주민등록번호", "주민번호", "외국인등록번호", "resident registration number", "resident registration no", "jumin", "rrn"}},
-			`\d{6}-?[1-8]\d{6}`, validRRNDate, ConfidenceHigh, 81),
+			`\d{6}-?[1-8]\d{6}`, validRRN, ConfidenceHigh, 81),
 
 		// --- Hong Kong -------------------------------------------------
 
@@ -440,27 +441,60 @@ func rrnDate(d string) bool {
 	return validDate(year+num(d[0:2]), num(d[2:4]), num(d[4:6]))
 }
 
-func validRRNDate(s string) bool {
-	d, ok := onlyDigits(s)
-	return ok && len(d) == 13 && rrnDate(d)
-}
-
 // validRRNChecked adds the pre-2020 check: weights 2..9,2..5, the check
-// (11 - sum mod 11) mod 10. No rule uses it: numbers issued since October
-// 2020 do not carry the check, so it cannot be required, and without a
-// cue it was not enough. It stays, tested against python-stdnum, for the
-// day a rule can use it.
+// (11 - sum mod 11) mod 10, tested against python-stdnum. It is the check
+// on its own, for every number; the rule uses validRRN, which knows which
+// numbers can carry it.
 func validRRNChecked(s string) bool {
 	d, ok := onlyDigits(s)
 	if !ok || len(d) != 13 || !rrnDate(d) {
 		return false
 	}
+	return (11-rrnSum(d)%11)%10 == int(d[12]-'0')
+}
+
+func rrnSum(d string) int {
 	weights := [...]int{2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5}
 	sum := 0
 	for i, w := range weights {
 		sum += w * int(d[i]-'0')
 	}
-	return (11-sum%11)%10 == int(d[12]-'0')
+	return sum
+}
+
+// validRRN is the rule's check: the date, and the check digit on every
+// number that can only have been issued with one.
+//
+// Numbers issued since October 2020 have a random tail and no check, which
+// is why the rule once checked the date alone — and so reported every
+// near-miss with a broken check digit, 3 of 3 in bench/detect on 28 Dec
+// 2026, at a confidence the default policy substitutes. But a number is
+// issued at birth registration, and the birth date is in it: anybody born
+// before 2020 was numbered under the old scheme and their check digit is
+// real. So the check is waived only for births from 2020 on. The cut is
+// nine months before the scheme changed so that a late registration is not
+// refused; the cost is that a near-miss of a 2020 birth is still reported.
+// The case this does refuse wrongly is a pre-2020 birth whose number was
+// reissued after October 2020, which the law allows after a leak and which
+// is rare.
+//
+// A foreign resident's number (seventh digit 5 to 8) was checked with
+// (13 - sum mod 11) mod 10 in older issues, so either result is accepted
+// there: one wrong number in five rather than one in ten gets through, and
+// no real one is lost to a formula disagreement.
+func validRRN(s string) bool {
+	d, ok := onlyDigits(s)
+	if !ok || len(d) != 13 || !rrnDate(d) {
+		return false
+	}
+	if strings.IndexByte("3478", d[6]) >= 0 && num(d[0:2]) >= 20 {
+		return true
+	}
+	sum, check := rrnSum(d), int(d[12]-'0')
+	if (11-sum%11)%10 == check {
+		return true
+	}
+	return strings.IndexByte("5678", d[6]) >= 0 && (13-sum%11)%10 == check
 }
 
 func validHKID(s string) bool {

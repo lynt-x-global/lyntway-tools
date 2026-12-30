@@ -57,6 +57,14 @@ type historyFinding struct {
 // branch or a range; empty means --all, which is the only answer that
 // includes a key living on a branch nobody has merged.
 func scanHistory(dir, rev string) ([]historyFinding, int, error) {
+	found, commits, _, err := scanHistoryDecoding(dir, rev)
+	return found, commits, err
+}
+
+// scanHistoryDecoding is scanHistory, and also how many commits had added
+// content in which decoding stopped at its limits — the history form of
+// the files printPartlyDecoded names.
+func scanHistoryDecoding(dir, rev string) ([]historyFinding, int, int, error) {
 	args := []string{
 		"log", "--no-merges", "-p", "--unified=0", "--no-color", "--no-ext-diff",
 		"--diff-filter=ACMR",
@@ -73,7 +81,7 @@ func scanHistory(dir, rev string) ([]historyFinding, int, error) {
 
 	out, err := gitOutput(dir, args...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 
 	// In the working tree now, so a finding can say whether removing it
@@ -92,7 +100,7 @@ func scanHistory(dir, rev string) ([]historyFinding, int, error) {
 		order   []string
 	}
 	groups := map[string]*group{}
-	commits := 0
+	commits, partial := 0, 0
 
 	for _, chunk := range bytes.Split(out, []byte("\x00")) {
 		if len(bytes.TrimSpace(chunk)) == 0 {
@@ -110,7 +118,10 @@ func scanHistory(dir, rev string) ([]historyFinding, int, error) {
 		}
 		commits++
 
-		hits, _ := parseDiff(chunk[nl+1:])
+		hits, _, stopped := parseDiffDecoding(chunk[nl+1:])
+		if len(stopped) > 0 {
+			partial++
+		}
 		for _, h := range hits {
 			// A value a secret-scanner config declares is not a finding
 			// here either, for the reason splitDeclared gives: the
@@ -162,7 +173,7 @@ func scanHistory(dir, rev string) ([]historyFinding, int, error) {
 		}
 		return out2[i].Label < out2[j].Label
 	})
-	return out2, commits, nil
+	return out2, commits, partial, nil
 }
 
 // printHistory writes the report a person reads.
@@ -186,6 +197,16 @@ func printHistory(found []historyFinding, commits int) {
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, historyAdvice(found))
+}
+
+// printPartlyDecodedCommits is printPartlyDecoded for --history, where
+// there is no file on disk to name, only a count of commits.
+func printPartlyDecodedCommits(n int) {
+	if n == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "\nIn %d commit%s, decoding stopped at its limit: what was added was read as written,\n"+
+		"but encoded text in it may not have been read through.\n", n, pluralS(n))
 }
 
 func short(sha string) string {

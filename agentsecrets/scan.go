@@ -422,6 +422,18 @@ func scanWindow(src Source, path string, body []byte, rules *detect.Ruleset,
 	// a hundred matches is most of the run: reading 1.8 GB took 1m12s
 	// that way and 2.4 times the data of the 64 MB-capped version cost
 	// four times the time. Sorted and walked once instead.
+	//
+	// Plain Scan, where `lyntway scan` and the gateway read through
+	// encodings with ScanDecoded. Not for cost: over transcript-shaped
+	// text the two took the same time. For the count. This report's
+	// headline is how many credentials an agent has seen, most of them
+	// are already fixtures an agent printed while reading a test suite,
+	// and decoding adds every fixture split across string literals to
+	// dodge static scanners — 61 in this repository's own files in
+	// December 2026. What
+	// that does to the number on a real machine can only be measured on a
+	// real machine's agent history, and until it has been, a larger number
+	// is not known to be a truer one.
 	var keep []detect.Span
 	for _, sp := range rules.Scan(body) {
 		if sp.Start >= limit {

@@ -1060,18 +1060,41 @@ func guardTokenLines(out io.Writer, tokens map[string]usage.TokenUsage, unmetere
 	cost, priced := costOf(book, tokens)
 	if !priced {
 		if len(tokens) > 0 {
-			fmt.Fprintf(out, "  cost      no price set for %s — add one with --price %s=IN/OUT\n",
+			fmt.Fprintf(out, "  cost      no price known for %s — add one with --price %s=IN/OUT\n",
 				plural(len(models), "this model", "these models"), models[0])
 		}
 		return
 	}
-	currency := cost.Currency
-	if currency != "" {
-		currency += " "
+	currencies := make([]string, 0, len(cost.Amounts))
+	for c := range cost.Amounts {
+		currencies = append(currencies, c)
 	}
-	fmt.Fprintf(out, "  cost      %s%s — %s\n", currency, strconv.FormatFloat(cost.Amount, 'f', -1, 64), usage.EstimateBasis)
+	sort.Strings(currencies)
+	totals := make([]string, 0, len(currencies))
+	for _, c := range currencies {
+		totals = append(totals, strings.TrimSpace(c+" "+strconv.FormatFloat(cost.Amounts[c], 'f', -1, 64)))
+	}
+	fmt.Fprintf(out, "  cost      %s — an estimate, not a provider figure or an invoice\n", strings.Join(totals, " + "))
+	// Each model with the price it was made at, so "Your price" and a list
+	// price with its date are never read as one figure.
+	for _, p := range cost.Priced {
+		label := p.Label
+		if p.Matched != "" && !strings.EqualFold(p.Matched, p.Model) {
+			label += " for " + p.Matched
+		}
+		fmt.Fprintf(out, "            %-34s %s %s · %s\n", p.Model, p.Currency, strconv.FormatFloat(p.Amount, 'f', -1, 64), label)
+	}
 	if len(cost.Unpriced) > 0 {
-		fmt.Fprintf(out, "            not included: %s — no price set\n", strings.Join(cost.Unpriced, ", "))
+		fmt.Fprintf(out, "            not included: %s — price unknown\n", strings.Join(cost.Unpriced, ", "))
+	}
+	if cost.UnpricedTokens > 0 {
+		fmt.Fprintf(out, "            low: %s cache tokens had no rate and are not in the figure\n", thousands(cost.UnpricedTokens))
+	}
+	if cost.CachedAtFullRate > 0 {
+		fmt.Fprintf(out, "            high: %s cached input tokens priced at the full input rate\n", thousands(cost.CachedAtFullRate))
+	}
+	if cost.Tiered {
+		fmt.Fprintf(out, "            low where a prompt passed a long-context threshold: the short-context price is used\n")
 	}
 }
 

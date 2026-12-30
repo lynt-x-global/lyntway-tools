@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lynt-x-global/lyntway-tools/agentsecrets"
 	"github.com/lynt-x-global/lyntway-tools/detect"
@@ -122,13 +123,24 @@ func printConnectFindings(f connectFindings) {
 	default:
 		fmt.Fprintf(stdout, "   This project: %d credential%s in the %s\n", n, pluralS(n), files)
 	}
+	// Widths from what is printed, not fixed. A fixed 26 for the label
+	// pushed "Password in a connection URL" two characters into the next
+	// column, and the row stopped lining up with the ones above it.
+	all := append(append([]keyHit{}, f.Migratable...), f.Named...)
+	whereW, labelW := 20, 16
+	for _, h := range all {
+		whereW = max(whereW, utf8.RuneCountInString(fmt.Sprintf("%s:%d", h.File, h.Line)))
+		labelW = max(labelW, utf8.RuneCountInString(h.Label))
+	}
+	row := func(h keyHit, what string) {
+		where := fmt.Sprintf("%s:%d", h.File, h.Line)
+		fmt.Fprintf(stdout, "     %-*s %-*s …%s   %s\n", whereW, where, labelW, h.Label, h.Last4, what)
+	}
 	for _, h := range f.Migratable {
-		fmt.Fprintf(stdout, "     %-28s %-26s …%s   %s\n",
-			fmt.Sprintf("%s:%d", h.File, h.Line), h.Label, h.Last4, movableWhere(h.File))
+		row(h, movableWhere(h.File))
 	}
 	for _, h := range f.Named {
-		fmt.Fprintf(stdout, "     %-28s %-26s …%s   recognised, not moved from here\n",
-			fmt.Sprintf("%s:%d", h.File, h.Line), h.Label, h.Last4)
+		row(h, "recognised, not moved from here")
 	}
 
 	if len(f.MCP.Servers) > 0 {
@@ -177,6 +189,12 @@ type historySummary struct {
 	Stopped int
 	Budget  time.Duration
 	Err     error
+
+	// Classes counts the credentials by class, and Places is how many
+	// files held one. The first run's summary needs both; nothing else in
+	// here names a file or a value, and these do not either.
+	Classes map[string]int
+	Places  int
 }
 
 // connectHistory reads what the coding agents on this machine wrote to
@@ -208,8 +226,17 @@ var connectHistory = func(budget time.Duration) historySummary {
 		return historySummary{Err: fmt.Errorf("reading the allowlist: %w", err)}
 	}
 	res = res.Excluding(allow)
-	return historySummary{Credentials: len(res.Credentials()), Files: res.Files, Unread: len(res.Unread),
-		Stopped: res.Stopped, Budget: budget}
+	creds := res.Credentials()
+	classes := map[string]int{}
+	for _, c := range creds {
+		classes[c.Class]++
+	}
+	places := map[string]bool{}
+	for _, f := range res.Findings {
+		places[f.Path] = true
+	}
+	return historySummary{Credentials: len(creds), Files: res.Files, Unread: len(res.Unread),
+		Stopped: res.Stopped, Budget: budget, Classes: classes, Places: len(places)}
 }
 
 // historyProgress is the counter step 1 prints while it reads, on stderr
@@ -628,8 +655,14 @@ func connectProject(dir string, opts connectOptions) error {
 	fmt.Fprint(stdout, "   Sealed means encrypted at rest with a key the service holds — not a key you\n"+
 		"   hold. The backup written beside each file is the only other copy.\n")
 	agreed := opts.Yes
-	prompt := fmt.Sprintf("\nMove %d provider key%s to Lyntway? They will be stored sealed for your organisation, "+
-		"and your .env will use one Lyntway key and the Lyntway address instead. [y/N] ", n, pluralS(n))
+	// Whether the server can route each provider is not known yet: nothing
+	// reaches the network before this answer, signed in or not, and asking
+	// the server which routes it has is reaching it. So the question does
+	// not promise the count, and migrateProject asks the server before
+	// anything is sent and names whatever it cannot take.
+	prompt := fmt.Sprintf("\nMove %d provider key%s to Lyntway? %s stored sealed for your organisation, "+
+		"and your .env will use one Lyntway key and the Lyntway address instead. A key for a provider "+
+		"this server has no route for stays where it is. [y/N] ", n, pluralS(n), plural(n, "It will be", "They will be"))
 	if opts.Yes {
 		fmt.Fprint(stdout, strings.TrimSuffix(prompt, " [y/N] ")+" — yes, from --yes\n")
 	} else {
@@ -659,6 +692,7 @@ func connectProject(dir string, opts connectOptions) error {
 		Replace:   opts.Replace,
 		Started:   time.Now(),
 		Only:      func(it candidate) bool { return consented[it.File+"\x00"+it.Var] },
+		Again:     "lyntway connect",
 	})
 	if err != nil {
 		return err

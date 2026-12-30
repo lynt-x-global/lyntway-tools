@@ -61,7 +61,24 @@ type firstRunReport struct {
 	// the only part of this report that can name something the person did
 	// not already know was on their machine.
 	Agents agentDiscovery
+
+	// History is the read of the coding agents' own files — the one
+	// `lyntway history` does, under a time budget. Nil when it was not
+	// run, which is `lyntway status` before sign-in: that screen has to be
+	// quick, and a section saying "none" over files never read is the
+	// mistake KeysNotLookedFor exists to prevent.
+	History *historySummary
+
+	// SummaryKeptAt is where the classes-and-counts summary was written,
+	// so the screen can say that it wrote a file. Empty when none was.
+	SummaryKeptAt string
 }
+
+// firstRunHistoryBudget bounds the read of the agents' files on the first
+// screen. Shorter than connect's twenty seconds: this screen is the whole
+// command, and somebody who ran `npx lyntway` to see what it does is not
+// yet willing to wait. A stopped read says so and how far it got.
+const firstRunHistoryBudget = 10 * time.Second
 
 // credentialCount is how many configured MCP servers have a credential
 // sitting in the file beside them. It is the one number on this screen
@@ -146,39 +163,105 @@ func printFirstRun(r firstRunReport) {
 	printFirstRunApps(r)
 	writeAgentSightings(stdout, r.Agents)
 	printFirstRunMCP(r)
-	printFirstRunKeys(r)
+	if r.History != nil {
+		printFirstRunFindings(r)
+	} else {
+		printFirstRunKeys(r)
+	}
 	printFirstRunProtection()
 
-	fmt.Fprint(stdout, "\nNothing left this machine. Everything above was read from this\n"+
-		"computer's own configuration files and its process list: no traffic was\n"+
-		"watched, no value was copied out of any file, and no account was needed.\n")
+	// "Nothing left this machine" was the sentence here, and it was not
+	// quite true: recognising which connections go to an AI service means
+	// looking up those services' addresses, and a DNS query leaves the
+	// machine. What did not leave is anything about this machine, which is
+	// the claim that matters and the one made now.
+	fmt.Fprint(stdout, "\nNothing about this machine was sent anywhere. Everything above was read\n"+
+		"from its own files and process list; the only network use was looking up\n"+
+		"the addresses of known AI services, to recognise connections to them. No\n"+
+		"traffic was watched, no value was copied out of any file, and no account\n"+
+		"was needed.\n")
+	if r.SummaryKeptAt != "" {
+		// Said, because a command that only looks has no business writing
+		// a file without mentioning it.
+		fmt.Fprintf(stdout, "\nA count of what was found — key types and numbers, no values, file names\n"+
+			"or paths — was kept in %s, for `lyntway login` to offer to send.\n", r.SummaryKeptAt)
+	}
 
 	fmt.Fprint(stdout, "\nNothing here is being recorded yet.\n\n")
 
-	// Free and account-free first. Everything above was read without one,
-	// and following that report with "sign in" as the only way forward
-	// would make the report look like a sales step.
-	//
-	// history leads, because it is the diagnosis and the line under it is
-	// the remedy: what has already happened, then how to stop the next
-	// one. Offered whether or not an agent was found above — a tool that
-	// has been uninstalled leaves its transcripts behind, and a key in
-	// the history of something no longer on the machine is the one least
-	// likely to have been thought about.
-	fmt.Fprint(stdout, "  lyntway secure            one command: what your AI tools have already seen,\n"+
-		"                            and stop the next one. Sends nothing, asks before\n"+
-		"                            it changes anything\n"+
-		"  lyntway history           the same look, report only — changes nothing\n")
-	if cmd := guardSuggestion(r.Apps); cmd != "" {
-		fmt.Fprintf(stdout, "  lyntway guard -- %-8s run it with its traffic governed, and nothing here changed\n", cmd)
-		fmt.Fprintf(stdout, "  lyntway guard --install   do that every time, without having to remember\n")
+	// One next step. This screen used to end in a menu of six commands —
+	// secure, history, guard, keys migrate, setup, agent --explain — and a
+	// first-time reader who is offered six things does none of them. The
+	// account is offered only now, after the results, and signing in is
+	// where the console takes over: it shows this machine connected and
+	// offers each of those as the next thing to do. The look itself never
+	// needed an account, and still does not.
+	fmt.Fprint(stdout, "Next: lyntway login\n")
+}
+
+// printFirstRunFindings is the one summary of credentials on the first
+// screen: the coding agents' own files and the folder the command ran in,
+// counted together, so the person reads one number rather than two
+// sections that each say something different about the same machine.
+func printFirstRunFindings(r firstRunReport) {
+	h := *r.History
+	found, declared := splitDeclared(r.Keys)
+	folderPlaces := map[string]bool{}
+	for _, k := range found {
+		folderPlaces[k.File] = true
 	}
-	if len(r.Keys) > 0 {
-		fmt.Fprint(stdout, "  lyntway keys migrate      move those keys out of the files\n")
+	folderRead := r.KeyScanError == nil && !r.KeysNotLookedFor
+	historyRead := h.Err == nil
+
+	n := len(found) + h.Credentials
+	places := len(folderPlaces) + h.Places
+	files := r.ScannedFiles + h.Files
+
+	fmt.Fprint(stdout, "\nKeys and tokens on this machine\n")
+	if n > 0 {
+		fmt.Fprintf(stdout, "  Found %d key%s in %d place%s: %d in your coding agents' own files, %d in this folder.\n",
+			n, pluralS(n), places, pluralS(places), h.Credentials, len(found))
+		// The agents' count is of distinct values and the folder's is of
+		// lines, so one key in both is counted in each. Said only where it
+		// can have happened.
+		if h.Credentials > 0 && len(found) > 0 {
+			fmt.Fprint(stdout, "  The same key in both places would be counted twice.\n")
+		}
+	} else if folderRead && historyRead && h.Stopped == 0 && h.Unread == 0 {
+		fmt.Fprintf(stdout, "  None in the %d file%s read: %d of your coding agents' own, %d in this folder.\n",
+			files, pluralS(files), h.Files, r.ScannedFiles)
+	} else {
+		// Never "none" over an incomplete look; what was not read is said
+		// below, and this line claims only what was.
+		fmt.Fprintf(stdout, "  None in the %d file%s this could read — an incomplete look, not a clean machine.\n",
+			files, pluralS(files))
 	}
-	fmt.Fprint(stdout, "  lyntway setup             route these tools through Lyntway, and\n"+
-		"                            start recording what they send\n"+
-		"  lyntway agent --explain   exactly what is collected, and what never is\n")
+
+	const shown = 5
+	for i, k := range found {
+		if i == shown {
+			fmt.Fprintf(stdout, "  …and %d more in this folder.\n", len(found)-shown)
+			break
+		}
+		fmt.Fprintf(stdout, "  %s:%d\t%s\t…%s\n", k.File, k.Line, k.Label, k.Last4)
+	}
+	if len(declared) > 0 {
+		fmt.Fprintf(stdout, "  %d more sit in a secret scanner's own configuration and are not counted.\n", len(declared))
+	}
+
+	switch {
+	case h.Err != nil:
+		fmt.Fprintf(stdout, "  Your coding agents' own files were not read: %v\n", h.Err)
+	case h.Stopped > 0:
+		fmt.Fprintf(stdout, "  The read of your coding agents' files stopped at its %s budget with %d file%s left, most recent read first.\n",
+			h.Budget, h.Stopped, pluralS(h.Stopped))
+	}
+	if h.Err == nil && h.Unread > 0 {
+		fmt.Fprintf(stdout, "  %d of your coding agents' files could not be read.\n", h.Unread)
+	}
+	if r.KeyScanError != nil {
+		fmt.Fprintf(stdout, "  This folder was not fully read: %v\n", r.KeyScanError)
+	}
 }
 
 func printFirstRunApps(r firstRunReport) {
@@ -345,8 +428,23 @@ func printFirstRunKeys(r firstRunReport) {
 
 // firstRun is the no-argument command for a machine that has never signed
 // in. dir is the directory to look for keys in; empty skips that section.
+//
+// With a directory it also reads the coding agents' own files, and keeps a
+// summary of what it found — classes and counts, nothing else — for
+// `lyntway login` to offer to send. Kept rather than re-read at login
+// because what is offered must be exactly what the person was shown.
 func firstRun(dir string) error {
-	printFirstRun(takeFirstRunReport(dir))
+	r := takeFirstRunReport(dir)
+	if dir != "" {
+		h := connectHistory(firstRunHistoryBudget)
+		r.History = &h
+	}
+	if r.History != nil {
+		if path, err := saveFirstScan(summariseFirstRun(r, time.Now())); err == nil {
+			r.SummaryKeptAt = path
+		}
+	}
+	printFirstRun(r)
 	return nil
 }
 

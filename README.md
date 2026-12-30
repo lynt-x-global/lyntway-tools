@@ -435,9 +435,12 @@ self-hosted deployment provide.
 ```
 
 Runs `lyntway scan` on the lines a pull request adds and fails the job
-when one of them is a provider key, with the fix in the job summary. The
-scan runs on the runner and sends nothing anywhere; the key's value is
-never printed. Details in [action/README.md](action/README.md).
+when one of them is a provider key, with the fix in the job summary. It
+reads a key through base64, hex, percent- and `\u`-escapes, invisible
+characters, lookalike letters and string concatenation, as the gateway
+does, and says which it undid. The scan runs on the runner and sends
+nothing anywhere; the key's value is never printed. Details in
+[action/README.md](action/README.md).
 
 ## Reporting what AI is on a machine
 

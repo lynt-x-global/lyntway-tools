@@ -25,9 +25,14 @@ import (
 //
 // # What this cannot do
 //
-// It cannot substitute values. The contract carries a verdict back, not
-// modified content, so somebody who wants data changed before it leaves
-// has to route through a gateway that can.
+// A flat payload gets a verdict and nothing else; a Portkey check whose
+// body holds text is substituted through transformedData (portkey.go).
+//
+// An error is not a refusal here. Portkey passes a call whose check
+// errors unless the check sets failOnError and the guardrail sets deny
+// (the default proved live on 25 Dec 2026), so every error this contract
+// answers is a call that may have gone on unchecked, and must say what to
+// fix.
 
 // WebhookPath is where the hosted service and the Community Edition both
 // answer the webhook.

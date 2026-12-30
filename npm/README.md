@@ -45,7 +45,7 @@ signature. The installer does not need `cosign` or `gh`; this is for
 anybody who wants to check for themselves:
 
 ```bash
-V=0.16.0   # the release this package installs: "lyntwayTools" in its package.json
+V=0.17.0   # the release this package installs: "lyntwayTools" in its package.json
 gh release download "v$V" --repo lynt-x-global/lyntway-tools --pattern 'SHA256SUMS*'
 cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/lynt-x-global/lyntway-tools/.github/workflows/release.yml@refs/tags/v$V" \

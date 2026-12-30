@@ -115,8 +115,49 @@ not see LiteLLM's other traffic, and it says nothing about it.
 
 Add a webhook check pointing at `http://127.0.0.1:8080/v1/guardrail`. The
 verdict is true unless your policy refuses, and the finding and receipt id
-come back in `data`. The contract carries a verdict and no content, so
-nothing can be substituted this way.
+come back in `data`. With Portkey, values your policy substitutes are
+replaced in the request through `transformedData` and put back in the
+reply; a streamed reply is checked but not put back. A gateway whose
+webhook reads only a verdict gets only a verdict.
+
+**If the check errors or times out, Portkey sends the call on unchecked by
+default**, and no receipt is written for it, because nothing here read it.
+We proved that against Portkey's open-source gateway 1.15.2 on 25 December
+2026: a check we answered with an error was recorded in Portkey's hook
+results as `"verdict": false` with `"fail_on_error": false`, and the request
+reached the model with a card number in it. To have Portkey stop a call
+whose check failed, set `deny: true` on the guardrail and `failOnError:
+true` on the check:
+
+```json
+{
+  "before_request_hooks": [{
+    "id": "lyntway-in", "type": "guardrail", "deny": true,
+    "checks": [{"id": "default.webhook", "parameters": {
+      "webhookURL": "http://127.0.0.1:8080/v1/guardrail",
+      "headers": {"Authorization": "Bearer <LYNTWAY_TOKEN, if the deployment has one>"},
+      "timeout": 10000,
+      "failOnError": true
+    }}]
+  }],
+  "after_request_hooks": [{
+    "id": "lyntway-out", "type": "guardrail", "deny": true,
+    "checks": [{"id": "default.webhook", "parameters": {
+      "webhookURL": "http://127.0.0.1:8080/v1/guardrail",
+      "headers": {"Authorization": "Bearer <LYNTWAY_TOKEN, if the deployment has one>"},
+      "timeout": 10000,
+      "failOnError": true
+    }}]
+  }]
+}
+```
+
+`deny: true` is what turns our refusal into Portkey's HTTP 446 (proved
+live). `failOnError` is Portkey's documented setting for treating an
+errored check as a failed one; we have not yet run it against a live
+Portkey. The timeout is raised from Portkey's 3 seconds because a check
+that answers after Portkey has stopped waiting is a call that went on
+unchecked, even though a receipt for it is written here.
 
 ## Prometheus
 

@@ -164,6 +164,21 @@ const (
 	// in one paragraph vouch for a string in the next, and because a
 	// stream is held while a match could still complete.
 	msWindow = `[\s\S]{0,300}?`
+
+	// msAssignOrSay adds the sentence form — "I'm calling it with the
+	// Azure Storage account key KEY" — to msAssign: the name, a space,
+	// the value. That is how a key arrives in a chat message, which is
+	// where an assistant sees one, and every Azure key rule missed it
+	// (bench/detect, chat context, 28 Dec 2026). It is used only where the
+	// value's own shape is strong enough to stand without punctuation
+	// saying where it starts: 88 or 44 characters of base64 with their
+	// padding, or a fixed-length alphanumeric key that the validator wants
+	// to hold digits as well as letters. A word after the name — "the
+	// Azure Storage account key rotation" — is never one of those.
+	msAssignOrSay = `(?:` + msAssign + `|[ \t]+)`
+
+	// sasAmp separates a SAS URL's parameters, as written or JSON-escaped.
+	sasAmp = `(?:&|\\u0026)`
 )
 
 // msIdentifiable describes one of Microsoft's signature-bearing formats.
@@ -358,14 +373,16 @@ func microsoftRules() []Rule {
 			// tooling gives it: the azure-identity environment variable,
 			// Terraform's ARM_CLIENT_SECRET, the Bot Framework's
 			// MicrosoftAppPassword. A generic client_secret is the OAuth
-			// rule's; this is the one whose name says Microsoft.
+			// rule's; this is the one whose name says Microsoft. A bot's
+			// app secret is its Entra app registration's client secret, so
+			// "Azure Bot Framework secret" is the same finding.
 			ID:    "azure-entra-client-secret-by-name",
 			Class: ClassAzureEntraClientSecret,
-			Pattern: regexp.MustCompile(kw(`(?:azure|arm|aad|entra|msal)`+sep+`client`+sep+`secret|MicrosoftAppPassword`) +
+			Pattern: regexp.MustCompile(kw(`(?:azure|arm|aad|entra|msal)`+sep+`client`+sep+`secret|MicrosoftAppPassword|azure`+sep+`bot`+sep+`(?:framework`+sep+`|service`+sep+`)?(?:app`+sep+`)?(?:secret|password)`) +
 				msAssign + `(?P<target>[A-Za-z0-9_~.\-+/=@:?*!#\[\]]{24,64})(?P<reject>[A-Za-z0-9_~.\-+/=@:?*!#\[\]])?`),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleLegacyEntraSecret,
-			PrefilterFold: append([]string{"MicrosoftAppPassword"}, joined([]string{"client"}, []string{"secret"})...),
+			PrefilterFold: append(append([]string{"MicrosoftAppPassword"}, joined([]string{"client"}, []string{"secret"})...), joined([]string{"azure"}, []string{"bot"})...),
 			Priority:      97,
 		},
 
@@ -471,7 +488,7 @@ func microsoftRules() []Rule {
 			ID:    "azure-search-key-by-name",
 			Class: ClassAzureSearchKey,
 			Pattern: regexp.MustCompile(kw(`azure`+sep+`(?:ai`+sep+`|cognitive`+sep+`)?search`+sep+`(?:service`+sep+`)?(?:admin`+sep+`|query`+sep+`|api`+sep+`)?key`) +
-				msAssign + b62x32),
+				msAssignOrSay + b62x32),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleAlnumKey,
 			PrefilterFold: joined([]string{"azure"}, []string{"search", "ai", "cognitive"}),
@@ -495,7 +512,7 @@ func microsoftRules() []Rule {
 			ID:    "azure-storage-key-by-name",
 			Class: ClassAzureStorageKey,
 			Pattern: regexp.MustCompile(kw(`(?:azure`+sep+`)?(?:storage|blob)`+sep+`(?:account`+sep+`)?(?:access`+sep+`|primary`+sep+`|secondary`+sep+`)?key|account`+sep+`key`) +
-				msAssign + b64x88),
+				msAssignOrSay + b64x88),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleBase64Key,
 			PrefilterFold: append(joined([]string{"storage", "blob"}, []string{"account", "access", "primary", "secondary", "key"}), joined([]string{"account"}, []string{"key"})...),
@@ -525,7 +542,11 @@ func microsoftRules() []Rule {
 			// one of those URLs a credential, so that is what is matched.
 			ID:    "azure-sas-signature",
 			Class: ClassAzureSASToken,
-			Pattern: regexp.MustCompile(`(?:^|[?&;=\s"'])sv=[0-9.\-]{3,10}&(?:[^\s"'<>#]{0,600}?&)?sig=` +
+			//
+			// "&" may also be written &, which is how Go's JSON encoder
+			// and every ARM export write it and how a Java string literal
+			// may: a Logic App URL in a JSON config was missed for it.
+			Pattern: regexp.MustCompile(`(?:^|[?&;=\s"']|\\u0026)sv=[0-9.\-]{3,10}` + sasAmp + `(?:[^\s"'<>#]{0,600}?` + sasAmp + `)?sig=` +
 				`(?P<target>[A-Za-z0-9%+/_\-]{40,140}(?:=|%3[dD]){0,2})`),
 			Confidence: ConfidenceHigh,
 			Validate:   plausibleSASSignature,
@@ -536,8 +557,8 @@ func microsoftRules() []Rule {
 			// The same parameters in the other order.
 			ID:    "azure-sas-signature-before-version",
 			Class: ClassAzureSASToken,
-			Pattern: regexp.MustCompile(`(?:^|[?&;=\s"'])sig=(?P<target>[A-Za-z0-9%+/_\-]{40,140}(?:=|%3[dD]){0,2})` +
-				`&(?:[^\s"'<>#]{0,600}?&)?sv=[0-9.\-]{3,10}(?:[&"'\s]|$)`),
+			Pattern: regexp.MustCompile(`(?:^|[?&;=\s"']|\\u0026)sig=(?P<target>[A-Za-z0-9%+/_\-]{40,140}(?:=|%3[dD]){0,2})` +
+				sasAmp + `(?:[^\s"'<>#]{0,600}?` + sasAmp + `)?sv=[0-9.\-]{3,10}(?:[&"'\s\\]|$)`),
 			Confidence: ConfidenceHigh,
 			Validate:   plausibleSASSignature,
 			Prefilter:  []string{"sig="},
@@ -560,7 +581,7 @@ func microsoftRules() []Rule {
 			ID:    "azure-cosmosdb-key-by-name",
 			Class: ClassAzureCosmosDBKey,
 			Pattern: regexp.MustCompile(kw(`(?:azure`+sep+`)?cosmos(?:`+sep+`db)?`+sep+`(?:account`+sep+`)?(?:primary`+sep+`|secondary`+sep+`|master`+sep+`|auth`+sep+`|access`+sep+`)?key|documentdb`+sep+`(?:auth`+sep+`|master`+sep+`)?key|PrimaryMasterKey`) +
-				msAssign + b64x88),
+				msAssignOrSay + b64x88),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleBase64Key,
 			PrefilterFold: []string{"cosmos", "documentdb", "PrimaryMasterKey"},
@@ -580,8 +601,8 @@ func microsoftRules() []Rule {
 		{
 			ID:    "azure-batch-key-by-name",
 			Class: ClassAzureBatchKey,
-			Pattern: regexp.MustCompile(kw(`(?:azure`+sep+`)?batch`+sep+`(?:account`+sep+`)?(?:primary`+sep+`|secondary`+sep+`|shared`+sep+`)?key`) +
-				msAssign + b64x88),
+			Pattern: regexp.MustCompile(kw(`(?:azure`+sep+`)?batch`+sep+`(?:account`+sep+`)?(?:primary`+sep+`|secondary`+sep+`|shared`+sep+`(?:access`+sep+`)?)?key`) +
+				msAssignOrSay + b64x88),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleBase64Key,
 			PrefilterFold: joined([]string{"batch"}, []string{"account", "primary", "secondary", "shared", "key"}),
@@ -604,6 +625,20 @@ func microsoftRules() []Rule {
 			Validate:      plausibleBase64Key,
 			PrefilterFold: []string{"services.azureml.net", ".inference.ml.azure.com"},
 			Priority:      95,
+		},
+		{
+			// AZUREML_ENDPOINT_KEY, azure_ml_api_key: an online endpoint's or
+			// a classic web service's key under a name that says Azure ML.
+			// "azure" is required — ML_API_KEY is any vendor's — and the
+			// value is 64 random bytes of base64, which is what both mint.
+			ID:    "azure-ml-key-by-name",
+			Class: ClassAzureMLKey,
+			Pattern: regexp.MustCompile(kw(`azure`+sep+`(?:ml|machine`+sep+`learning)`+sep+`(?:online`+sep+`)?(?:endpoint`+sep+`|web`+sep+`service`+sep+`|service`+sep+`|scoring`+sep+`|inference`+sep+`|workspace`+sep+`)?(?:api`+sep+`|primary`+sep+`|secondary`+sep+`|auth`+sep+`)?key`) +
+				msAssignOrSay + b64x88),
+			Confidence:    ConfidenceHigh,
+			Validate:      plausibleBase64Key,
+			PrefilterFold: joined([]string{"azure"}, []string{"ml", "machine"}),
+			Priority:      96,
 		},
 
 		// --- Messaging: Service Bus, Event Hubs, Relay, IoT, Event Grid --
@@ -675,6 +710,35 @@ func microsoftRules() []Rule {
 			Priority:      97,
 		},
 		{
+			// The access key on its own, out of its connection string:
+			// AZURE_SIGNALR_ACCESS_KEY, azureSignalrAccessKey. Only the
+			// generic rule read it before, and that one needs a name it
+			// recognises in the variable's own spelling, so the camelCase
+			// constant in Go or JavaScript was not found at all.
+			ID:    "azure-signalr-key-by-name",
+			Class: ClassAzureSignalRKey,
+			Pattern: regexp.MustCompile(kw(`(?:azure`+sep+`)?(?:signalr|web`+sep+`pubsub)`+sep+`(?:service`+sep+`)?(?:access`+sep+`|primary`+sep+`|secondary`+sep+`)?key`) +
+				msAssignOrSay + b64x44),
+			Confidence:    ConfidenceHigh,
+			Validate:      plausibleBase64Key,
+			PrefilterFold: append([]string{"signalr"}, joined([]string{"web"}, []string{"pubsub"})...),
+			Priority:      96,
+		},
+		{
+			// A webhook token or shared access key under a name that says
+			// Azure: AZURE_WEBHOOK_TOKEN, azure_shared_access_key. Without
+			// "azure" in it a webhook token is anybody's, and the generic
+			// rule's to report at its own confidence.
+			ID:    "azure-webhook-token-by-name",
+			Class: ClassAzureSharedAccessKey,
+			Pattern: regexp.MustCompile(kw(`azure`+sep+`(?:web`+sep+`hook|shared`+sep+`access)`+sep+`(?:token|key|secret)`) +
+				msAssignOrSay + b64x44),
+			Confidence:    ConfidenceHigh,
+			Validate:      plausibleBase64Key,
+			PrefilterFold: joined([]string{"azure"}, []string{"web", "shared"}),
+			Priority:      95,
+		},
+		{
 			ID:    "azure-communication-services-connection-string",
 			Class: ClassAzureCommServicesKey,
 			Pattern: regexp.MustCompile(kw(`endpoint`) + `=https://[A-Za-z0-9.\-]{1,200}\.communication\.azure\.com/?;[^"'\s]{0,100}?` +
@@ -744,7 +808,7 @@ func microsoftRules() []Rule {
 			ID:    "azure-function-key-by-name",
 			Class: ClassAzureFunctionKey,
 			Pattern: regexp.MustCompile(kw(`x-functions-key|azure`+sep+`functions?`+sep+`(?:app`+sep+`)?(?:master`+sep+`|host`+sep+`|default`+sep+`)?key|functions?`+sep+`(?:app`+sep+`)?(?:master|host)`+sep+`key`) +
-				msAssign + `(?P<target>[A-Za-z0-9_\-/+=]{40,120})(?P<reject>[A-Za-z0-9_\-/+=])?`),
+				msAssignOrSay + `(?P<target>[A-Za-z0-9_\-/+=]{40,120})(?P<reject>[A-Za-z0-9_\-/+=])?`),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleSecretValue,
 			PrefilterFold: append(append([]string{"x-functions-key"}, joined([]string{"azure"}, []string{"function"})...), joined([]string{"master", "host"}, []string{"key"})...),
@@ -790,7 +854,7 @@ func microsoftRules() []Rule {
 			ID:    "azure-container-registry-password-by-name",
 			Class: ClassAzureContainerRegistry,
 			Pattern: regexp.MustCompile(kw(`acr`+sep+`(?:admin`+sep+`)?(?:password|key)|(?:azure`+sep+`)?container`+sep+`registry`+sep+`(?:password|key)`) +
-				msAssign + `(?P<target>[A-Za-z0-9+/=]{32,88})(?P<reject>[A-Za-z0-9+/=])?`),
+				msAssignOrSay + `(?P<target>[A-Za-z0-9+/=]{32,88})(?P<reject>[A-Za-z0-9+/=])?`),
 			Confidence:    ConfidenceHigh,
 			Validate:      plausibleBase64Key,
 			PrefilterFold: []string{"acr_", "acr-", "acr.", "acr ", "acradmin", "acrpassword", "acrkey", "registry"},
@@ -799,15 +863,24 @@ func microsoftRules() []Rule {
 
 		// --- DevOps, Databricks, NuGet -----------------------------------
 		{
-			// A legacy PAT is 52 characters of lower-case base32, which is
-			// also what plenty of generated ids look like. So the name or
-			// the host must say Azure DevOps.
+			// A legacy PAT is 52 lower-case characters, which is also what
+			// plenty of generated ids look like. So the name or the host
+			// must say Azure DevOps.
+			//
+			// Under the name, the value is read as Purview and TruffleHog
+			// read it — 52 lower-case letters and digits — and not only as
+			// the base32 Microsoft's own pattern spells. The name already
+			// carries the precision, and a token pasted under
+			// AZURE_DEVOPS_PAT that held an 8 was missed for being
+			// unexpected rather than for being anything else (14 of 15 in
+			// bench/detect, 28 Dec 2026). The 84-character format is read
+			// here too; see plausibleNamedDevOpsPAT for what it must hold.
 			ID:    "azure-devops-pat-by-name",
 			Class: ClassAzureDevOpsPAT,
 			Pattern: regexp.MustCompile(kw(`(?:azure`+sep+`)?devops`+sep+`(?:ext`+sep+`)?(?:pat|token|personal`+sep+`access`+sep+`token)|azdo`+sep+`(?:personal`+sep+`access`+sep+`token|pat|token)|ado`+sep+`(?:pat|token)|vsts`+sep+`(?:pat|token)|system`+sep+`accesstoken`) +
-				msAssign + `(?P<target>[a-z2-7]{52})(?P<reject>[A-Za-z0-9])?`),
+				msAssign + `(?P<target>[A-Za-z0-9]{84}|[a-z0-9]{52})(?P<reject>[A-Za-z0-9])?`),
 			Confidence:    ConfidenceHigh,
-			Validate:      plausibleBase32PAT,
+			Validate:      plausibleNamedDevOpsPAT,
 			PrefilterFold: []string{"devops", "azdo", "adopat", "adotoken", "ado_", "ado-", "ado.", "ado ", "vsts", "accesstoken"},
 			Priority:      97,
 		},
@@ -822,6 +895,24 @@ func microsoftRules() []Rule {
 			Validate:   plausibleBase32PAT,
 			Prefilter:  []string{"dev.azure.com", ".visualstudio.com"},
 			Priority:   97,
+		},
+		{
+			// A PAT in the 84-character format, on its own: AZDO at offset
+			// 76 is the tag Azure DevOps puts in every one. The
+			// identifiable rule above also wants JQQJ99 at offset 52 and
+			// reports at Exact; this asks for the tag alone, so it is High,
+			// and it is what finds a PAT pasted into a sentence with no
+			// name in front of it. A random string of that length carries
+			// those four characters at that offset about once in fifteen
+			// million, and a run of exactly 84 letters and digits is rare
+			// outside a key to begin with.
+			ID:         "azure-devops-pat-tagged",
+			Class:      ClassAzureDevOpsPAT,
+			Pattern:    regexp.MustCompile(`(?:^|[^` + msB62 + `])(?P<target>[` + msB62 + `]{76}AZDO[` + msB62 + `]{4})(?:[^` + msB62 + `]|$)`),
+			Confidence: ConfidenceHigh,
+			Validate:   notAPlaceholderKey,
+			Prefilter:  []string{"AZDO"},
+			Priority:   98,
 		},
 		{
 			ID:         "nuget-api-key",
@@ -976,7 +1067,7 @@ func microsoftRules() []Rule {
 			Pattern: regexp.MustCompile(kw(`authorization`) + `["']?[ \t]*[:=][ \t]*["']?` + kw(`bearer`) + `[ \t]+` +
 				`(?P<target>[A-Za-z0-9_\-.~+/]{20,}={0,2})(?P<reject>[^\s"'\x60,;)\]}\\])?`),
 			Confidence:    ConfidenceHigh,
-			Validate:      plausibleSecretValue,
+			Validate:      plausibleOpaqueBearer,
 			PrefilterFold: []string{"bearer ", "bearer\t"},
 			Priority:      85,
 		},
@@ -1199,6 +1290,33 @@ func plausibleBase32PAT(v string) bool {
 		c := v[i]
 		switch {
 		case c >= '2' && c <= '7':
+			digit = true
+		case c >= 'a' && c <= 'z':
+			letter = true
+		default:
+			return false
+		}
+	}
+	return digit && letter
+}
+
+// plausibleNamedDevOpsPAT is the bar for a PAT under an Azure DevOps name:
+// an 84-character one carries its AZDO tag or its CASK signature, and a
+// 52-character one is lower-case letters and digits, both present, with no
+// long run — the shape of 32 random bytes, in whichever alphabet the name
+// vouches for.
+func plausibleNamedDevOpsPAT(v string) bool {
+	if len(v) == 84 {
+		return v[76:80] == "AZDO" || v[52:57] == "JQQJ9"
+	}
+	if hasRun(v, 6) || hasPlaceholderMarker(v) {
+		return false
+	}
+	var digit, letter bool
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= '0' && c <= '9':
 			digit = true
 		case c >= 'a' && c <= 'z':
 			letter = true

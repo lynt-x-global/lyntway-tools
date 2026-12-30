@@ -507,6 +507,15 @@ func (r *hostResolver) name(addr netip.Addr, byAIApp bool) string {
 	return found
 }
 
+// hostsAt returns the known AI hosts this machine's resolver placed at
+// addr: more than one when they share an address, which is when name
+// returns the address rather than choose between them.
+func (r *hostResolver) hostsAt(addr netip.Addr) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.byAddr[addr.Unmap()]...)
+}
+
 // destKey is one row of the destinations list.
 //
 // Unrecognised is part of the key rather than a field decided afterwards,

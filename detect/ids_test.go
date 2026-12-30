@@ -111,7 +111,9 @@ func idCases() []idCase {
 				s += rnd(r, upperAZ+digits09, 3)
 			}
 			return s
-		}, []string{"SWIFT: %s", "SWIFT/BIC code %s", "BIC %s", "Código SWIFT: %s", `{"swift_code": "%s"}`}, false},
+		}, []string{"SWIFT: %s", "SWIFT/BIC code %s", "BIC %s", "Código SWIFT: %s", `{"swift_code": "%s"}`,
+			// An MT103's institution fields, and the Scandinavian spelling.
+			":57A:%s", ":52A:%s\n:59:/12345678", "SWIFT-kod: %s", "BIC-kode: %s"}, false},
 
 		{"Israel ID", ClassILNationalID, func(r *rand.Rand) string {
 			return until(func() (string, bool) { return luhnTail(nonRepeating(r, 8)) })
@@ -307,7 +309,13 @@ func idCases() []idCase {
 				return completeWith(fmt.Sprintf("%02d%02d%02d", 50+r.Intn(49), 1+r.Intn(12), 1+r.Intn(28))+rnd(r, "12", 1)+nonRepeating(r, 5), digits09, validRRNChecked)
 			})
 			return s[:6] + "-" + s[6:]
-		}, []string{"주민등록번호: %s", "RRN %s", "외국인등록번호 %s"}, false},
+		}, []string{"주민등록번호: %s", "RRN %s", "외국인등록번호 %s"}, true},
+
+		// Issued since October 2020: a random tail, no check digit, and a
+		// birth date from 2020 on that says so.
+		{"Korea RRN, 2020s birth", ClassKRRRN, func(r *rand.Rand) string {
+			return fmt.Sprintf("%02d%02d%02d", 20+r.Intn(6), 1+r.Intn(12), 1+r.Intn(28)) + "-" + rnd(r, "34", 1) + nonRepeating(r, 6)
+		}, []string{"주민등록번호: %s", "RRN %s"}, false},
 
 		{"Hong Kong ID", ClassHKID, func(r *rand.Rand) string {
 			s := until(func() (string, bool) {

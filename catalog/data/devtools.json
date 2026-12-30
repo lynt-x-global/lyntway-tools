@@ -472,11 +472,11 @@
     "label": "RunPod",
     "vertical": "devtools",
     "surface": "http",
-    "url": "https://rest.runpod.io/v1",
+    "url": "https://api.runpod.io/v2",
     "auth_scheme": "bearer",
     "probe_path": "/pods",
-    "doc": "https://docs.runpod.io/get-started/api-keys",
-    "note": "RunPod's REST API with an API key; a serverless endpoint's own invoke URL is a different host and would need an upstream of its own."
+    "doc": "https://docs.runpod.io/api-reference/overview",
+    "note": "RunPod's v2 REST API for pods, serverless endpoints, the account and the organisation, with an API key as a bearer token. The v1 address at rest.runpod.io no longer resolves. A key carries only the permissions chosen when it was made, so RunPod refuses a call outside them with 403. A serverless endpoint's own invoke URL is a different host and would need an upstream of its own."
   },
   {
     "name": "koyeb",
@@ -505,22 +505,14 @@
     "label": "Deno Deploy",
     "vertical": "devtools",
     "surface": "http",
-    "url": "https://api.deno.com/v1",
+    "url": "https://api.deno.com/v2",
     "auth_scheme": "bearer",
-    "probe_path": "/organizations",
-    "doc": "https://docs.deno.com/deploy/api/rest/",
-    "note": "Deno Deploy's REST API with an access token; the deployed applications themselves are on separate hosts and are not reached through this."
-  },
-  {
-    "name": "pipedream",
-    "label": "Pipedream",
-    "vertical": "devtools",
-    "surface": "http",
-    "url": "https://api.pipedream.com/v1",
-    "auth_scheme": "bearer",
-    "probe_path": "/users/me",
-    "doc": "https://pipedream.com/docs/rest-api/auth",
-    "note": "Pipedream's REST API with a user API key; a workflow's own HTTP trigger is a separate address and carries no key at all."
+    "key_prefixes": [
+      "ddo_"
+    ],
+    "probe_path": "/apps",
+    "doc": "https://api.deno.com/v2/docs",
+    "note": "Deno Deploy's v2 REST API for apps, revisions, domains and layers, with an organisation access token as a bearer token. The v1 paths this entry used to name now answer 404. Deno's own documentation says Deno Deploy will be sunset in April 2027, after which this address is expected to stop answering. The deployed applications themselves are on separate hosts and are not reached through this."
   },
   {
     "name": "val",
@@ -685,5 +677,31 @@
     "probe_path": "/rest/self?version=2024-10-15",
     "doc": "https://docs.snyk.io/snyk-api/authentication-for-api",
     "note": "Snyk's API tokens are sent as the word token before the key."
+  },
+  {
+    "name": "clerk",
+    "label": "Clerk",
+    "vertical": "devtools",
+    "surface": "http",
+    "url": "https://api.clerk.com/v1",
+    "auth_scheme": "bearer",
+    "probe_path": "/users",
+    "doc": "https://clerk.com/docs/reference/backend-api",
+    "note": "Clerk's Backend API with an instance's secret key, sent as Authorization: Bearer. The key starts sk_live_ or sk_test_, the same shape as a Stripe key, so a pasted Clerk key is never recognised by its prefix here: pick Clerk by name. Each key reaches the one Clerk instance it belongs to."
+  },
+  {
+    "name": "jira",
+    "label": "Jira Cloud",
+    "vertical": "devtools",
+    "surface": "http",
+    "url_template": "https://{site}.atlassian.net/rest/api/3",
+    "template_field": "site",
+    "template_hint": "the name in your Jira address \u2014 acme in acme.atlassian.net",
+    "auth_scheme": "basic",
+    "auth_user_field": "email",
+    "auth_user_hint": "the email address of the Atlassian account the API token belongs to",
+    "probe_path": "/myself",
+    "doc": "https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/",
+    "note": "Jira Cloud's REST API v3 with an Atlassian API token, which Jira reads as HTTP Basic with the account's email as the username and the token as the password. It acts as that person, with their permissions. A site on its own custom domain, or Jira Data Center, needs an upstream giving that address in full."
   }
 ]

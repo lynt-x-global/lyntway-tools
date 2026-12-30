@@ -609,18 +609,36 @@ func euIDRules() []Rule {
 		cued("eu-driving-licence", ClassDrivingLicence, euPriorityGeneric, plausibleLicence, false,
 			[]string{"driver's license", "driver's licence", "drivers license", "drivers licence",
 				"driver license", "driver licence", "driving licence", "driving license",
-				"führerschein", "führerausweis", "permis de conduire", "carnet de conducir", "permiso de conducir",
+				"führerschein", "führerausweis", "permis de conduire",
 				"patente di guida", "numero patente", "rijbewijs", "prawo jazdy", "prawa jazdy",
 				"carta de condução", "körkort", "kørekort", "førerkort", "ajokortti", "řidičský průkaz",
 				"vodičský preukaz", "vozniško dovoljenje", "vozačka dozvola", "permis de conducere",
 				"permisul de conducere", "jogosítvány", "vezetői engedély", "άδεια οδήγησης",
 				"шофьорска книжка", "vadītāja apliecība", "vairuotojo pažymėjimas", "juhiluba"},
 			nil,
-			`[A-Z0-9]\d{2}[A-Z0-9]{6}\d[A-Z0-9]|\d{2}[A-Z]{2}\d{5}|\d{5}/\d{2}/\d{4,7}|\d{6}-\d{3,4}|`+
-				`[A-Z]{1,3}[ -]?\d{5,9}[A-Z]{0,2}|\d{5,13}[A-Z]{0,4}`),
+			euLicenceShapes),
+
+		// The same, after the Spanish words for one. A Spanish licence has
+		// carried its holder's DNI — or, for a foreign resident, NIE —
+		// number since 1985, so a value of that shape has to pass the
+		// mod-23 letter. Before this rule the Spanish words were in the
+		// list above, and a DNI-shaped licence with its letter wrong was
+		// reported and substituted (bench/detect near-miss/es-dl, 28 Dec
+		// 2026). Other shapes after the same words are still read as the
+		// generic rule reads them, because "permiso de conducir" is also
+		// what some Latin American licences are called.
+		cued("es-driving-licence", ClassDrivingLicence, euPriorityGeneric, validESLicence, false,
+			[]string{"permiso de conducir", "permiso de conducción", "carnet de conducir", "carné de conducir"},
+			nil,
+			euLicenceShapes),
 	}
 	return append(rules, euVATRules()...)
 }
+
+// euLicenceShapes is every member state's licence number format, as one
+// alternation.
+const euLicenceShapes = `[A-Z0-9]\d{2}[A-Z0-9]{6}\d[A-Z0-9]|\d{2}[A-Z]{2}\d{5}|\d{5}/\d{2}/\d{4,7}|\d{6}-\d{3,4}|` +
+	`[A-Z]{1,3}[ -]?\d{5,9}[A-Z]{0,2}|\d{5,13}[A-Z]{0,4}`
 
 // euVATBodies is each member state's VAT number after its prefix, as VIES
 // lists them (EL for Greece, not GR), with the spaces people put in.

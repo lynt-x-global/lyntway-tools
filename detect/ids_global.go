@@ -339,8 +339,16 @@ func otherIDRules() []Rule {
 		// the word around it and on NE being Niger only by accident.
 		// Moderate: a BIC names a bank, not a person, and is printed on
 		// every invoice, so it is recorded and never substituted.
+		//
+		// The cues include the MT message fields that hold a BIC — :52A:
+		// ordering institution through :58A: beneficiary institution — so
+		// a pasted SWIFT message is read by its own syntax, and the words
+		// Scandinavian forms put after SWIFT ("SWIFT-kod", "BIC-kode"),
+		// which the gap between a cue and its number does not include.
 		cuedRule("swift-bic-labelled", ClassSWIFTBIC,
-			cueSet{fold: []string{"swift", "bic", "iso 9362", "swift/bic", "bic/swift", "código swift", "code swift"}},
+			cueSet{fold: []string{"swift", "bic", "iso 9362", "swift/bic", "bic/swift", "código swift", "code swift",
+				"swift kod", "swift kode", "bic kod", "bic kode",
+				":51a:", ":52a:", ":53a:", ":54a:", ":55a:", ":56a:", ":57a:", ":58a:"}},
 			`[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?`, validBIC, ConfidenceModerate, prioBusiness),
 
 		// Israel's Teudat Zehut: nine digits, the last a Luhn check over

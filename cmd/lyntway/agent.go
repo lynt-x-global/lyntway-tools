@@ -71,6 +71,26 @@ type deviceReport struct {
 	Destinations  []destination   `json:"destinations"`
 	WindowSeconds int             `json:"window_seconds"`
 	ReportedAt    string          `json:"reported_at"`
+
+	// SecretScan is sent only by `lyntway login`, only after the person
+	// said yes. Omitted otherwise, because a server older than the field
+	// refuses a report that carries it.
+	SecretScan *deviceSecretScan `json:"secret_scan,omitempty"`
+}
+
+// deviceSecretScan mirrors httpapi.DeviceSecretScan. See firstscan.go.
+type deviceSecretScan struct {
+	ScannedAt string              `json:"scanned_at"`
+	Scope     []string            `json:"scope"`
+	FilesRead int                 `json:"files_read"`
+	Complete  bool                `json:"complete"`
+	Places    int                 `json:"places"`
+	Findings  []deviceSecretClass `json:"findings"`
+}
+
+type deviceSecretClass struct {
+	Class string `json:"class"`
+	Count int    `json:"count"`
 }
 
 type coverageEntry struct {

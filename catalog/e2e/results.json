@@ -1,0 +1,126 @@
+{
+  "schema": "lyntway.e2e-catalog/1",
+  "run_at": "2026-12-29T19:38:35Z",
+  "results": [
+    {
+      "id": "airtable",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_AIRTABLE_KEY to run it (gh secret set E2E_AIRTABLE_KEY)"
+    },
+    {
+      "id": "atlassian-mcp",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_ATLASSIAN_TOKEN to run it (gh secret set E2E_ATLASSIAN_TOKEN)"
+    },
+    {
+      "id": "github",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_GITHUB_TOKEN to run it (gh secret set E2E_GITHUB_TOKEN)"
+    },
+    {
+      "id": "github-mcp",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_GITHUB_TOKEN to run it (gh secret set E2E_GITHUB_TOKEN)"
+    },
+    {
+      "id": "gitlab",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_GITLAB_TOKEN to run it (gh secret set E2E_GITLAB_TOKEN)"
+    },
+    {
+      "id": "hubspot",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_HUBSPOT_TOKEN to run it (gh secret set E2E_HUBSPOT_TOKEN)"
+    },
+    {
+      "id": "intercom",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_INTERCOM_TOKEN to run it (gh secret set E2E_INTERCOM_TOKEN)"
+    },
+    {
+      "id": "linear",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_LINEAR_KEY to run it (gh secret set E2E_LINEAR_KEY)"
+    },
+    {
+      "id": "linear-mcp",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_LINEAR_KEY to run it (gh secret set E2E_LINEAR_KEY)"
+    },
+    {
+      "id": "neon",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_NEON_KEY to run it (gh secret set E2E_NEON_KEY)"
+    },
+    {
+      "id": "notion",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_NOTION_KEY to run it (gh secret set E2E_NOTION_KEY)"
+    },
+    {
+      "id": "resend",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_RESEND_KEY to run it (gh secret set E2E_RESEND_KEY)"
+    },
+    {
+      "id": "sendgrid",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_SENDGRID_KEY to run it (gh secret set E2E_SENDGRID_KEY)"
+    },
+    {
+      "id": "sentry",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_SENTRY_TOKEN to run it (gh secret set E2E_SENTRY_TOKEN)"
+    },
+    {
+      "id": "slack",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_SLACK_TOKEN to run it (gh secret set E2E_SLACK_TOKEN)"
+    },
+    {
+      "id": "stripe",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_STRIPE_KEY to run it (gh secret set E2E_STRIPE_KEY)"
+    },
+    {
+      "id": "supabase",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_SUPABASE_KEY and E2E_SUPABASE_REF to run it (gh secret set E2E_SUPABASE_KEY)"
+    },
+    {
+      "id": "turso",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_TURSO_KEY to run it (gh secret set E2E_TURSO_KEY)"
+    },
+    {
+      "id": "twilio",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_TWILIO_SID and E2E_TWILIO_TOKEN to run it (gh secret set E2E_TWILIO_SID)"
+    },
+    {
+      "id": "vercel",
+      "result": "skipped",
+      "date": "2026-12-29",
+      "detail": "set E2E_VERCEL_TOKEN to run it (gh secret set E2E_VERCEL_TOKEN)"
+    }
+  ]
+}

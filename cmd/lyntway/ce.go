@@ -1080,7 +1080,18 @@ func (s *ceServer) serveWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	var req guardrail.WebhookRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxProxyBody)).Decode(&req); err != nil {
-		writeCEJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": "The check is not valid JSON."}})
+		// An oversized check was answered "not valid JSON", which sent a
+		// customer with an inline image looking for a malformed payload.
+		// Portkey passes the call on either error unless the check sets
+		// failOnError, so the message is all they have to go on.
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeCEJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": map[string]any{
+				"code": "request_too_large", "message": fmt.Sprintf("The check is larger than the %d MiB this deployment reads, so nothing in it was examined. "+
+					"Usually an image or file is attached inline: send it by URL instead.", maxProxyBody>>20)}})
+			return
+		}
+		writeCEJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": "The check is not valid JSON, so nothing in it was examined."}})
 		return
 	}
 	// A Portkey check whose body holds text is answered with changed

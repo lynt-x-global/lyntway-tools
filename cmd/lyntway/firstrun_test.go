@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The first screen is read by somebody who has given us nothing, so the
@@ -125,14 +129,106 @@ func TestFirstRunCountsCredentialsAndAgreesWithItself(t *testing.T) {
 func TestFirstRunStatesWhatItDidNotDo(t *testing.T) {
 	out := captureFirstRun(t, firstRunReport{Hostname: "h"})
 	for _, want := range []string{
-		"Nothing left this machine",
-		"no traffic was\nwatched",
-		"no account was needed",
+		"Nothing about this machine was sent anywhere",
+		// The screen looks up AI services' addresses to recognise
+		// connections, so a sentence saying nothing touched the network
+		// would be false. It says what did.
+		"the only network use was looking up\nthe addresses of known AI services",
+		"No\ntraffic was watched",
+		"no account\nwas needed",
 		"Nothing here is being recorded yet",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the screen no longer says %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "Nothing left this machine") {
+		t.Fatalf("the screen claims nothing left the machine, and its DNS lookups did:\n%s", out)
+	}
+}
+
+// The first screen ends in one next step, and it is signing in. Six
+// commands were offered here and a first-time reader did none of them;
+// the console, once signed in, offers each of them in its place.
+func TestFirstRunEndsWithOneNextStep(t *testing.T) {
+	out := captureFirstRun(t, firstRunReport{Hostname: "h", Keys: []keyHit{{File: ".env", Line: 1, Label: "OpenAI key", Class: "secret.openai_api_key", Last4: "4f9a"}}})
+	if !strings.HasSuffix(out, "Next: lyntway login\n") {
+		t.Fatalf("the screen does not end with `lyntway login`:\n%s", out)
+	}
+	if n := strings.Count(out, "Next:"); n != 1 {
+		t.Fatalf("the screen offers %d next steps, want 1:\n%s", n, out)
+	}
+	for _, other := range []string{"lyntway secure", "lyntway setup ", "lyntway keys migrate", "lyntway agent --explain"} {
+		if strings.Contains(out, other) {
+			t.Errorf("the screen still offers %q beside the one next step", other)
+		}
+	}
+}
+
+// One summary over both places, and never "none" over a look that stopped.
+func TestFirstRunSummarisesBothPlacesAsOne(t *testing.T) {
+	r := firstRunReport{Hostname: "h",
+		Keys: []keyHit{
+			{File: ".env", Line: 1, Label: "OpenAI key", Class: "secret.openai_api_key", Last4: "4f9a"},
+			{File: ".env", Line: 2, Label: "Anthropic key", Class: "secret.anthropic_api_key", Last4: "9c1d"},
+		},
+		ScannedFiles: 12,
+		History:      &historySummary{Credentials: 3, Files: 40, Places: 2, Classes: map[string]int{"secret.openai_api_key": 3}},
+	}
+	out := captureFirstRun(t, r)
+	if !strings.Contains(out, "Found 5 keys in 3 places: 3 in your coding agents' own files, 2 in this folder.") {
+		t.Fatalf("the summary is not one line over both places:\n%s", out)
+	}
+	if !strings.Contains(out, "The same key in both places would be counted twice.") {
+		t.Error("the overlap between the two counts is not admitted")
+	}
+	if strings.Contains(out, "Provider keys in this directory") {
+		t.Error("the folder's own section was printed beside the summary")
+	}
+
+	stopped := firstRunReport{Hostname: "h", ScannedFiles: 3,
+		History: &historySummary{Files: 10, Stopped: 90, Budget: firstRunHistoryBudget}}
+	out = captureFirstRun(t, stopped)
+	if strings.Contains(out, "None in the 13 files read") {
+		t.Fatalf("a read that stopped was reported as a clean machine:\n%s", out)
+	}
+	if !strings.Contains(out, "an incomplete look, not a clean machine") || !strings.Contains(out, "90 files left") {
+		t.Fatalf("the stopped read was not said:\n%s", out)
+	}
+}
+
+// The summary that may be sent holds classes and counts and nothing that
+// could identify a key or a file.
+func TestTheScanSummaryCarriesNoValueFingerprintOrPath(t *testing.T) {
+	r := firstRunReport{
+		Keys: []keyHit{
+			{File: "secret/dir/.env", Line: 1, Label: "OpenAI key", Class: "secret.openai_api_key", Last4: "4f9a"},
+			{File: "secret/dir/.env", Line: 2, Label: "Odd", Class: "Not A Class!", Last4: "zzzz"},
+		},
+		ScannedFiles: 4,
+		History:      &historySummary{Credentials: 1, Files: 9, Places: 1, Classes: map[string]int{"secret.github_token": 1}},
+	}
+	s := summariseFirstRun(r, time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC))
+	body, _ := json.Marshal(s.wire())
+	for _, leak := range []string{"secret/dir", ".env", "4f9a", "zzzz", "Not A Class"} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("the summary carries %q: %s", leak, body)
+		}
+	}
+	if s.Places != 2 || s.FilesRead != 13 || s.total() != 3 || s.Classes["secret.other"] != 1 {
+		t.Fatalf("summary = %+v", s)
+	}
+	if !s.Complete {
+		t.Error("a complete look was marked incomplete")
+	}
+	line := s.consentLine("https://lyntway.example")
+	for _, want := range []string{"no values", "fingerprints", "last four", "file names", "[y/N]"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the consent line does not say %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "\n") {
+		t.Errorf("the consent statement is not one line: %q", line)
 	}
 }
 
@@ -223,5 +319,41 @@ func TestStatusStillReportsUnreadableSettings(t *testing.T) {
 	}
 	if firstRunWanted() {
 		t.Fatal("a config file that exists was treated as a first run")
+	}
+}
+
+// The summary goes only on a typed yes. Enter at a terminal, an empty line
+// and end of input are all no, and a no sends nothing and says how to send
+// it later (founder's decision, 29 December 2026).
+func TestEnterDoesNotConsentToSendingTheScan(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	t.Setenv("HOME", t.TempDir())
+	prevTerm := stdinIsTerminal
+	stdinIsTerminal = func() bool { return true }
+	defer func() { stdinIsTerminal = prevTerm }()
+
+	scan := firstScanSummary{Scope: []string{"folder"}, Classes: map[string]int{"secret.openai_api_key": 1}}
+	for _, in := range []string{"\n", "", "n\n", "no\n", "Y please\n"} {
+		prevIn := stdin
+		stdin = strings.NewReader(in)
+		out := captureStdout(t)
+		offerScanSummary(config{Origin: srv.URL, Key: "lynt_sk_test"}, scan)
+		stdin = prevIn
+		if hits != 0 {
+			t.Fatalf("answer %q sent the summary", in)
+		}
+		if !strings.Contains(out.String(), "Not sent") || !strings.Contains(out.String(), "lyntway login --send-scan") {
+			t.Fatalf("answer %q: the refusal does not say what stayed and how to send it later:\n%s", in, out.String())
+		}
+	}
+	for _, yes := range []string{"y", "yes"} {
+		if !scanConsented(yes) {
+			t.Errorf("%q was not taken as consent", yes)
+		}
 	}
 }

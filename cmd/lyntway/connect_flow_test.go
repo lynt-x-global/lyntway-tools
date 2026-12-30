@@ -161,8 +161,9 @@ func TestConnectSendsNothingBeforeTheAnswerAndNothingAtAllOnNo(t *testing.T) {
 	if got := rec.log(); len(got) != 0 {
 		t.Fatalf("connect reached the network before or without consent: %v", got)
 	}
-	want := "Move 1 provider key to Lyntway? They will be stored sealed for your organisation, " +
-		"and your .env will use one Lyntway key and the Lyntway address instead. [y/N] "
+	want := "Move 1 provider key to Lyntway? It will be stored sealed for your organisation, " +
+		"and your .env will use one Lyntway key and the Lyntway address instead. A key for a provider " +
+		"this server has no route for stays where it is. [y/N] "
 	if !strings.Contains(out, want) {
 		t.Fatalf("the consent question is not the one agreed:\n%s", out)
 	}

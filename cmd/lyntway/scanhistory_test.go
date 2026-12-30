@@ -203,7 +203,7 @@ func TestHistoryNeverPrintsTheKey(t *testing.T) {
 	}{
 		{"text", func() { printHistory(found, commits) }},
 		{"json", func() {
-			if err := printHistoryJSON(found, commits); err != nil {
+			if err := printHistoryJSON(found, commits, 0); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -318,7 +318,7 @@ func TestARangeFindsAKeyAddedAndRemovedWithinIt(t *testing.T) {
 	git("commit", "-q", "-am", "removes it again")
 
 	// What a tip-to-tip diff sees: nothing. Both ends agree.
-	diffHits, _, err := scanDiff(dir, base)
+	diffHits, _, _, err := scanDiff(dir, base)
 	if err != nil {
 		t.Fatal(err)
 	}

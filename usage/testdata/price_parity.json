@@ -1,0 +1,18 @@
+{
+  "_comment": "Read by httpapi (the console's Spend) and cmd/lyntway (the CLI). Both must reach every amount and label below from the same typed prices and token counts; if either changes how it prices, its own test fails against this file.",
+  "currency": "USD",
+  "model_prices": {
+    "gpt-4o": {"in": 5, "out": 20},
+    "claude-opus-4": {"in": 15, "out": 75},
+    "gpt-6-luna": {"in": 0.09, "out": 0.45, "cached_in": 0.009}
+  },
+  "cases": [
+    {"model": "gpt-4o", "counts": {"input": 1000000, "output": 100000}, "source": "model", "label": "Your price", "amount": 7},
+    {"model": "gpt-4o-mini", "counts": {"input": 1000000, "output": 1000000}, "source": "list", "label": "List price, checked 2026-12-29", "amount": 0.75},
+    {"model": "claude-opus-4-20250514", "counts": {"input": 1000000}, "source": "model", "label": "Your price", "matched": "claude-opus-4", "amount": 15},
+    {"model": "claude-opus-5-5", "counts": {"input": 1000000, "cache_read": 1000000}, "source": "list", "label": "List price, checked 2026-12-29", "amount": 4.2},
+    {"model": "gpt-6-luna", "counts": {"input": 1000000, "cached_input": 500000, "output": 1000000}, "source": "model", "label": "Your price", "amount": 0.4995},
+    {"model": "gpt-4.1", "counts": {"input": 1000000, "cached_input": 1000000, "output": 0}, "source": "list", "label": "List price, checked 2026-12-29", "amount": 0.5},
+    {"model": "acme-internal-7b", "counts": {"input": 1000, "output": 1000}, "source": "unknown", "label": "Price unknown"}
+  ]
+}

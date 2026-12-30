@@ -216,6 +216,10 @@ type migrateOptions struct {
 	// that appeared only then was not part of the yes, so it is listed and
 	// left where it is rather than sent.
 	Only func(candidate) bool
+
+	// Again is the command to run once a missing provider has been added.
+	// Empty means `lyntway keys migrate`.
+	Again string
 }
 
 func keysMigrate(args []string) error {
@@ -311,10 +315,13 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 	// What the server can hold, and what it already holds. Both are read
 	// before any file is opened, so a deployment that stores no keys is
 	// reported before anything else is said.
-	extra, err := serverUpstreams(c)
+	extra, listed, err := serverUpstreamsListed(c)
 	if err != nil {
 		return nil, err
 	}
+	// Asked here, after the yes and before anything is sent, so a key the
+	// server has no route for is named and kept rather than refused.
+	routes := readProviderRoutes(c, extra, listed)
 	stored, err := storedProviderKeys(c)
 	if err != nil {
 		return nil, err
@@ -325,6 +332,12 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 		return nil, err
 	}
 
+	again := opts.Again
+	if again == "" {
+		again = "lyntway keys migrate"
+	}
+	var unroutable []string
+
 	var plan []candidate
 	fmt.Fprintf(stdout, "\nLooking at %s…\n", dir)
 	for _, file := range sortedFiles(found) {
@@ -332,6 +345,12 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 		for _, it := range found {
 			if it.File != file {
 				continue
+			}
+			if it.Skip == "" && !routes.canRoute(it.Upstream) {
+				it.Skip = fmt.Sprintf("left as it is: this server has no route for %s", providerName(it.Upstream))
+				if !contains(unroutable, it.Upstream) {
+					unroutable = append(unroutable, it.Upstream)
+				}
 			}
 			if it.Skip == "" && opts.Only != nil && !opts.Only(it) {
 				it.Skip = "not one of the keys you agreed to move; left as it is"
@@ -348,6 +367,7 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 			plan = append(plan, it)
 		}
 	}
+	unroutableAdvice(stdout, c, unroutable, again)
 	if len(plan) == 0 {
 		fmt.Fprintln(stdout, "\nNothing to migrate.")
 		return nil, nil
@@ -438,6 +458,7 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 	held := stored
 	stored = map[string]heldKey{}
 	var migrated, uploaded []candidate
+	var late []string
 	for _, it := range plan {
 		if useHeld[it.Upstream] {
 			// Nothing is sent: the request this file's SDK makes will
@@ -480,6 +501,17 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 			return nil, err
 		}
 		if status != http.StatusOK && status != http.StatusCreated {
+			// The refusal routes could not foresee, because one of the
+			// reads behind it failed. The server's sentence is for API
+			// callers; the advice after the loop is for a person.
+			if unknownUpstream(raw) {
+				fmt.Fprintf(stdout, "  ✗ %-24s not stored: this server has no route for %s (below)\n",
+					it.Var, providerName(it.Upstream))
+				if !contains(late, it.Upstream) {
+					late = append(late, it.Upstream)
+				}
+				continue
+			}
 			fmt.Fprintf(stdout, "  ✗ %-24s not stored: %s\n", it.Var, apiMessage(status, raw))
 			continue
 		}
@@ -488,6 +520,7 @@ func migrateProject(dir string, c config, opts migrateOptions) ([]candidate, err
 		uploaded = append(uploaded, it)
 		fmt.Fprintf(stdout, "  ✓ %-24s stored for %s (…%s)\n", it.Var, it.Upstream, it.last4())
 	}
+	unroutableAdvice(stdout, c, late, again)
 	if len(migrated) == 0 {
 		fmt.Fprintln(stdout, "\nNo file was changed.")
 		return nil, nil
@@ -698,24 +731,32 @@ func saveReceipt(id string, body json.RawMessage) (string, error) {
 // extend what a *_API_KEY variable can be matched against. A deployment
 // that has none, or does not let accounts add them, answers 404.
 func serverUpstreams(c config) ([]string, error) {
+	names, _, err := serverUpstreamsListed(c)
+	return names, err
+}
+
+// serverUpstreamsListed is serverUpstreams, also saying whether the list
+// was read: an empty list and a deployment that keeps none are different
+// facts to readProviderRoutes.
+func serverUpstreamsListed(c config) ([]string, bool, error) {
 	status, raw, err := api(c, http.MethodGet, "/v1/upstreams", nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	switch status {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return nil, nil
+		return nil, false, nil
 	case http.StatusUnauthorized:
-		return nil, refused(c, status, raw)
+		return nil, false, refused(c, status, raw)
 	default:
-		return nil, fmt.Errorf("listing upstreams: %s", apiMessage(status, raw))
+		return nil, false, fmt.Errorf("listing upstreams: %s", apiMessage(status, raw))
 	}
 	var list []struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	var names []string
 	for _, u := range list {
@@ -723,7 +764,7 @@ func serverUpstreams(c config) ([]string, error) {
 			names = append(names, u.Name)
 		}
 	}
-	return names, nil
+	return names, true, nil
 }
 
 // heldKey is a provider key the server already holds for this machine's

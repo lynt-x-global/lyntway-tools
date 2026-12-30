@@ -27,42 +27,39 @@ func writePrices(t *testing.T, body string) {
 	}
 }
 
-// Longest key wins. A book holding gpt-4o and gpt-4o-mini must price
-// gpt-4o-mini at the mini rate — and map iteration has no order, so a
-// first-match rule would price it differently on different runs.
-func TestTheLongestMatchingPriceKeyWins(t *testing.T) {
+// A key matches its exact model and that model's dated builds, never
+// another model whose name it starts. Longest-prefix matching priced
+// gpt-4o-mini at gpt-4o's rate, sixteen times too high, and a key of
+// "claude" priced every Claude model at one rate.
+func TestAPriceKeyMatchesItsModelAndItsDatedBuildsOnly(t *testing.T) {
 	pb := priceBook{Models: map[string]modelPrice{
-		"gpt-4o":      {In: 2.5, Out: 10},
-		"gpt-4o-mini": {In: 0.15, Out: 0.6},
-		"claude":      {In: 3, Out: 15},
+		"gpt-4o":        {In: 5, Out: 20},
+		"claude":        {In: 3, Out: 15},
+		"claude-opus-4": {In: 15, Out: 75},
 	}}
+	book := pb.book()
 	for _, c := range []struct {
-		model   string
-		wantKey string
-		wantIn  float64
+		model, source, matched string
+		in                     float64
 	}{
-		{"gpt-4o-mini-2024-07-18", "gpt-4o-mini", 0.15},
-		{"gpt-4o-2024-11-20", "gpt-4o", 2.5},
-		{"claude-opus-4-20250514", "claude", 3},
+		{"gpt-4o", usage.SourceModel, "gpt-4o", 5},
+		{"gpt-4o-2024-11-20", usage.SourceModel, "gpt-4o", 5},
+		{"GPT-4o", usage.SourceModel, "gpt-4o", 5},
+		{"claude-opus-4-20250514", usage.SourceModel, "claude-opus-4", 15},
+		// Not gpt-4o's price: its own list price.
+		{"gpt-4o-mini", usage.SourceList, "gpt-4o-mini", 0.15},
+		// Not claude's price: its own list price.
+		{"claude-sonnet-4-5", usage.SourceList, "claude-sonnet-4-5", 3},
 	} {
-		t.Run(c.model, func(t *testing.T) {
-			// Run it a few times: a first-match bug passes once and fails
-			// on another day, which is the worst kind of defect to ship.
-			for i := 0; i < 20; i++ {
-				got, ok := pb.priceFor(c.model)
-				if !ok {
-					t.Fatal("no price matched")
-				}
-				if got.Upstream != c.wantKey || got.PricePerMillionIn != c.wantIn {
-					t.Fatalf("matched %q at %v, want %q at %v", got.Upstream, got.PricePerMillionIn, c.wantKey, c.wantIn)
-				}
-			}
-		})
+		got := book.Price("", c.model)
+		if got.Source != c.source || got.Matched != c.matched || got.Rate == nil || got.Rate.In != c.in {
+			t.Errorf("%s: priced %s/%s at %+v; want %s/%s at %v", c.model, got.Source, got.Matched, got.Rate, c.source, c.matched, c.in)
+		}
 	}
-	if _, ok := pb.priceFor("gemini-2.5-flash"); ok {
-		t.Error("a model with no key in the book was priced anyway")
+	if got := book.Price("", "claude-3-custom"); got.Source != usage.SourceUnknown {
+		t.Errorf("a key that only prefixes a model priced it: %+v", got)
 	}
-	if _, ok := pb.priceFor(""); ok {
+	if got := book.Price("", ""); got.Source != usage.SourceUnknown {
 		t.Error("a reply whose provider named no model was priced")
 	}
 }
@@ -108,9 +105,9 @@ func TestPriceFlagsAreParsedAndValidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, ok := pb.priceFor("claude-opus-4-20250514")
-	if !ok || p.PricePerMillionIn != 15 || p.PricePerMillionOut != 75 || p.Currency != "USD" {
-		t.Errorf("flag produced %+v (ok=%v)", p, ok)
+	p := pb.book().Price("", "claude-opus-4-20250514")
+	if p.Source != usage.SourceModel || p.Rate.In != 15 || p.Rate.Out != 75 || p.Currency != "USD" {
+		t.Errorf("flag produced %+v", p)
 	}
 }
 
@@ -125,8 +122,8 @@ func TestAnUnpricedModelIsNamedRatherThanLeftOutQuietly(t *testing.T) {
 	if !priced {
 		t.Fatal("nothing was priced")
 	}
-	if cost.Amount != 12.5 {
-		t.Errorf("amount %v, want 12.5 (1M in at 2.5 + 1M out at 10)", cost.Amount)
+	if cost.Amounts["USD"] != 12.5 {
+		t.Errorf("amount %v, want 12.5 (1M in at 2.5 + 1M out at 10)", cost.Amounts)
 	}
 	if len(cost.Unpriced) != 1 || !strings.Contains(cost.Unpriced[0], "claude-opus-4") {
 		t.Errorf("unpriced %v, want the claude model named", cost.Unpriced)
@@ -140,15 +137,15 @@ func TestAnUnpricedModelIsNamedRatherThanLeftOutQuietly(t *testing.T) {
 	if !strings.Contains(out.String(), "not included: claude-opus-4-20250514") {
 		t.Errorf("the summary does not say what the total left out:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), usage.EstimateBasis) {
-		t.Errorf("the summary presents an estimate as a figure:\n%s", out.String())
+	if !strings.Contains(out.String(), "an estimate, not a provider figure") || !strings.Contains(out.String(), "Your price for gpt-4o") {
+		t.Errorf("the summary presents an estimate as a figure, or does not say whose price:\n%s", out.String())
 	}
 }
 
 // A reply that reported no figure is not a reply that cost nothing.
 func TestARepliesWithNoFigureAreNamedAndNotCountedAsZero(t *testing.T) {
 	var out bytes.Buffer
-	guardTokenLines(&out, map[string]usage.TokenUsage{"gpt-4o": {Input: 100, Output: 10}}, 3, priceBook{})
+	guardTokenLines(&out, map[string]usage.TokenUsage{"acme-internal-7b": {Input: 100, Output: 10}}, 3, priceBook{})
 	got := out.String()
 	if !strings.Contains(got, "3 replies reported no figure") {
 		t.Errorf("unmetered replies were not named:\n%s", got)
@@ -156,7 +153,7 @@ func TestARepliesWithNoFigureAreNamedAndNotCountedAsZero(t *testing.T) {
 	if !strings.Contains(got, "as the provider reported them") {
 		t.Errorf("the token line does not say whose figure it is:\n%s", got)
 	}
-	if !strings.Contains(got, "no price set") {
+	if !strings.Contains(got, "no price known") {
 		t.Errorf("with no price, the summary says nothing about cost:\n%s", got)
 	}
 	if strings.Contains(got, "0.0") {

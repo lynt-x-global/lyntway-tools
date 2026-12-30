@@ -406,6 +406,15 @@ func euCases() []euCase {
 			}
 			return upper(r, 2, euUpper) + d(r, 7) + upper(r, 1, euUpper)
 		}, []string{"Führerscheinnummer: %s", "Permis de conduire n° %s", "Driving licence number %s", "Patente di guida n. %s", "Rijbewijsnummer %s"}, false},
+
+		// A Spanish licence is its holder's DNI or NIE, so after the Spanish
+		// words it carries the control letter and a wrong one is no licence.
+		{"Spanish driving licence", ClassDrivingLicence, validESLicence, func(t testing.TB, r *rand.Rand) string {
+			if r.Intn(2) == 0 {
+				return euUntil(t, r, validESDNI, func() string { return d(r, 8) + upper(r, 1, esControlLetters) })
+			}
+			return euUntil(t, r, validESNIE, func() string { return upper(r, 1, "XYZ") + d(r, 7) + upper(r, 1, esControlLetters) })
+		}, []string{"Permiso de conducir: %s", "su permiso de conducir es %s", "Carnet de conducir nº %s"}, true},
 	}
 }
 

@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"net/netip"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // What is reaching an AI service from this machine right now, including
@@ -58,6 +61,11 @@ type agentSighting struct {
 	// Unrecognised says the catalogue has no entry for whatever is holding
 	// this connection.
 	Unrecognised bool
+
+	// SharedBy, when Host is an address, is every known AI host that
+	// resolved to it. Host stays the address — it is what is reported and
+	// what is true — and this is what lets the line say whose it is.
+	SharedBy []string
 }
 
 // agentDiscovery is the result of one look at the connection table.
@@ -126,12 +134,19 @@ func discoverAgents(goos string, budget time.Duration) agentDiscovery {
 	a := newDestAggregator()
 	a.add(conns, byPID, goos, r)
 
-	rows := a.rows()
-	out := agentDiscovery{Looked: true, Sightings: make([]agentSighting, 0, len(rows))}
+	return agentDiscovery{Looked: true, Sightings: sightingsFrom(a.rows(), r)}
+}
+
+// sightingsFrom turns the aggregator's rows into sightings, keeping for an
+// address the names the resolver found there.
+func sightingsFrom(rows []destination, r *hostResolver) []agentSighting {
+	out := make([]agentSighting, 0, len(rows))
 	for _, d := range rows {
-		out.Sightings = append(out.Sightings, agentSighting{
-			App: d.App, Host: d.Host, Connections: d.Connections, Unrecognised: d.Unrecognised,
-		})
+		s := agentSighting{App: d.App, Host: d.Host, Connections: d.Connections, Unrecognised: d.Unrecognised}
+		if ip, err := netip.ParseAddr(strings.Trim(d.Host, "[]")); err == nil {
+			s.SharedBy = r.hostsAt(ip)
+		}
+		out = append(out, s)
 	}
 	return out
 }
@@ -160,11 +175,23 @@ func writeAgentSightings(w io.Writer, d agentDiscovery) {
 		return
 	}
 
+	// One width for both lists, from what is in them: a destination that
+	// names its vendor and the hosts at an address is longer than any
+	// fixed column, and a fixed one pushed the count out of line.
+	appW, destW := 28, 34
+	for _, s := range d.Sightings {
+		appW = max(appW, utf8.RuneCountInString(s.App))
+		destW = max(destW, utf8.RuneCountInString(sightingDestination(s)))
+	}
+	line := func(s agentSighting) {
+		fmt.Fprintf(w, "  %-*s → %-*s %d %s\n", appW, s.App, destW, sightingDestination(s),
+			s.Connections, plural(s.Connections, "connection", "connections"))
+	}
+
 	if un := d.Unrecognised(); len(un) > 0 {
 		fmt.Fprintf(w, "\nReaching an AI service, and not recognised (%d)\n", len(un))
 		for _, s := range un {
-			fmt.Fprintf(w, "  %-28s → %-34s %d %s\n", s.App, s.Host, s.Connections,
-				plural(s.Connections, "connection", "connections"))
+			line(s)
 		}
 		fmt.Fprint(w, "\n  Nothing here says these are a problem. It says no list in this tool\n"+
 			"  has a name for them, which is worth one look from somebody who knows\n"+
@@ -180,8 +207,68 @@ func writeAgentSightings(w io.Writer, d agentDiscovery) {
 	if len(named) > 0 {
 		fmt.Fprintf(w, "\nReaching an AI service (%d)\n", len(named))
 		for _, s := range named {
-			fmt.Fprintf(w, "  %-28s → %-34s %d %s\n", s.App, s.Host, s.Connections,
-				plural(s.Connections, "connection", "connections"))
+			line(s)
 		}
 	}
+}
+
+// sightingDestination is the destination as a person reads it.
+//
+// A bare address is what the line used to say — "Claude Code →
+// 160.79.104.10" — because api.anthropic.com and claude.ai resolve to the
+// same one and the connection table holds no hostname to choose between
+// them. Which of the two cannot be known from here; whose it is can,
+// because this machine's own resolver put both names there. So the vendor
+// is named only when every name at the address is that vendor's, the
+// names are listed, and the address stays, since it is the observation.
+// Nothing here is a reverse lookup or a guess from an address range.
+func sightingDestination(s agentSighting) string {
+	if len(s.SharedBy) == 0 {
+		return s.Host
+	}
+	names := strings.Join(s.SharedBy, " or ")
+	vendor := ""
+	for i, h := range s.SharedBy {
+		v := aiVendor(h)
+		if v == "" || (i > 0 && v != vendor) {
+			vendor = ""
+			break
+		}
+		vendor = v
+	}
+	if vendor == "" {
+		return fmt.Sprintf("%s (%s)", s.Host, names)
+	}
+	return fmt.Sprintf("%s at %s (%s)", vendor, s.Host, names)
+}
+
+// aiVendorDomains names who operates each known AI host, by the domain it
+// sits under. Kept to the hosts in aiHosts, so a name not listed there is
+// never given an owner.
+var aiVendorDomains = []struct{ domain, vendor string }{
+	{"openai.com", "OpenAI"}, {"chatgpt.com", "OpenAI"},
+	{"anthropic.com", "Anthropic"}, {"claude.ai", "Anthropic"},
+	{"googleapis.com", "Google"}, {"gemini.google.com", "Google"}, {"aistudio.google.com", "Google"},
+	{"x.ai", "xAI"}, {"grok.com", "xAI"},
+	{"mistral.ai", "Mistral"},
+	{"cohere.com", "Cohere"}, {"cohere.ai", "Cohere"},
+	{"perplexity.ai", "Perplexity"},
+	{"deepseek.com", "DeepSeek"},
+	{"huggingface.co", "Hugging Face"},
+	{"githubcopilot.com", "GitHub Copilot"}, {"copilot-proxy.githubusercontent.com", "GitHub Copilot"},
+	{"cursor.sh", "Cursor"},
+	{"codeium.com", "Windsurf"}, {"windsurf.com", "Windsurf"},
+	{"lyntway.com", "Lyntway"},
+}
+
+func aiVendor(host string) string {
+	if _, known := matchAIHostName(host); !known {
+		return ""
+	}
+	for _, d := range aiVendorDomains {
+		if host == d.domain || strings.HasSuffix(host, "."+d.domain) {
+			return d.vendor
+		}
+	}
+	return ""
 }

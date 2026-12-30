@@ -106,6 +106,11 @@ Options:
   --key KEY    an enrollment key from the console at /on-device. Single-use,
                and it expires. Without one, and with nothing already signed in,
                the install stops rather than leaving an agent that cannot report.
+
+Environment:
+  LYNTWAY_ENROLL_KEY  a fleet key (lwfe_…) from Machines › Enrol, for an RMM to
+               deploy to many machines. Never passed as --key: an argument is
+               visible to every user in the process list.
   --region R   the region your company signed up in: eu (https://lyntway.com,
                the default) or us (https://us.lyntway.com)
   --url URL    a self-hosted Lyntway; wins over --region
@@ -298,6 +303,21 @@ func deviceInstall(args []string) error {
 
 	fmt.Fprintln(stdout, "Step 1/5: Authentication")
 
+	// A fleet key enrols any number of machines until it is revoked, so it
+	// must not sit in the process list, where every user on the machine
+	// can read an argument for as long as the install runs. The reporting
+	// install refuses --key for the same reason; a single-use token, which
+	// dies in five minutes, may still be passed as one.
+	if strings.HasPrefix(enrollKey, fleetEnrolKeyPrefix) {
+		fmt.Fprintln(stdout, "  That is a fleet key, and a fleet key never goes on the command line.")
+		fmt.Fprintln(stdout, "  Put it in the environment instead:")
+		fmt.Fprintln(stdout, "    LYNTWAY_ENROLL_KEY='<from your RMM secret store>' lyntway device")
+		return fmt.Errorf("device: a fleet key was passed as an argument; pass it in LYNTWAY_ENROLL_KEY")
+	}
+	if enrollKey == "" {
+		enrollKey = strings.TrimSpace(os.Getenv("LYNTWAY_ENROLL_KEY"))
+	}
+
 	if enrollKey == "" {
 		// Try existing config first.
 		if c, err := loadConfig(); err == nil && c.Key != "" {
@@ -326,7 +346,11 @@ func deviceInstall(args []string) error {
 		if err != nil {
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "  The enrollment key was not accepted.")
-			fmt.Fprintln(stdout, "  Keys are single-use and expire after 5 minutes.")
+			if strings.HasPrefix(enrollKey, fleetEnrolKeyPrefix) {
+				fmt.Fprintln(stdout, "  This fleet key may have been revoked.")
+			} else {
+				fmt.Fprintln(stdout, "  Keys are single-use and expire after 5 minutes.")
+			}
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "  If you have dashboard access, generate a new key from Machines → Enforcing → Enrol a machine.")
 			fmt.Fprintln(stdout, "  If you do not have access, contact your administrator.")
@@ -1102,6 +1126,9 @@ func downloadAgent(origin string) (string, error) {
 
 	return dest, nil
 }
+
+// fleetEnrolKeyPrefix is httpapi's fleetKeyPrefix.
+const fleetEnrolKeyPrefix = "lwfe_"
 
 // activateEnrollKey uses a one-time enrollment token against the service.
 type enrollResult struct {

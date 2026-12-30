@@ -393,7 +393,11 @@ func login(args []string) error {
 	region := fs.String("region", "", "the region your company signed up in: eu (https://lyntway.com, the default) or us (https://us.lyntway.com)")
 	key := fs.String("key", "", "an API key from your console; without one, this machine is linked from the browser")
 	keyID := fs.String("key-id", "", "the id of that key, shown beside it at /api-keys (only needed later, by `keys sign`)")
+	sendScan := fs.Bool("send-scan", false, "on a machine already signed in, send the first scan's key types and counts (no values, fingerprints or file names) to your console")
 	_ = fs.Parse(args)
+	if *sendScan {
+		return sendKeptScan()
+	}
 	urlGiven := false
 	fs.Visit(func(f *flag.Flag) { urlGiven = urlGiven || f.Name == "url" })
 	chosen, err := originForRegion(*region, *origin, urlGiven)
@@ -466,7 +470,11 @@ func login(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "\nSaved to %s\nNext: `lyntway connect` in a project, or `lyntway setup` for every tool on this machine.\n", path)
+	fmt.Fprintf(stdout, "\nSaved to %s\n", path)
+	// One next step, and it is the console: it now shows this machine,
+	// and it is where connecting a project or every tool here is offered.
+	// Two commands here competed with it.
+	afterLogin(c)
 	return nil
 }
 

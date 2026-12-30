@@ -4,6 +4,7 @@
 //
 //	go run ./bench/pii -fetch -data /tmp/gretel-test.jsonl   # once
 //	go run ./bench/pii -data /tmp/gretel-test.jsonl -out bench/pii
+//	go run ./bench/pii -from bench/pii/results.json -out bench/pii  # prose only
 //
 // # Why it exists
 //
@@ -48,6 +49,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lynt-x-global/lyntway-tools/bench/internal/panel"
 	"github.com/lynt-x-global/lyntway-tools/detect"
 )
 
@@ -118,7 +120,37 @@ func main() {
 	data := flag.String("data", filepath.Join(os.TempDir(), "gretel-test.jsonl"), "the test split as JSON lines")
 	fetch := flag.Bool("fetch", false, "download the test split to -data first")
 	out := flag.String("out", "", "directory to write REPORT.md and results.json (default: print the report)")
+	from := flag.String("from", "", "render REPORT.md from a results.json already written, without the corpus")
 	flag.Parse()
+
+	// -from re-renders a past run's numbers when only the report's prose
+	// has changed. The corpus is not in the repository, so without it a
+	// change to what the report explains would mean downloading 5,594
+	// documents to print the same numbers again. The run's own date and
+	// ruleset come from the file, so the report still says what was
+	// measured and when.
+	if *from != "" {
+		raw, err := os.ReadFile(*from)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		var res results
+		if err := json.Unmarshal(raw, &res); err != nil {
+			fmt.Fprintln(os.Stderr, *from+":", err)
+			os.Exit(1)
+		}
+		report := render(res)
+		if *out == "" {
+			fmt.Print(report)
+			return
+		}
+		if err := os.WriteFile(filepath.Join(*out, "REPORT.md"), []byte(report), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if *fetch {
 		if err := download(*data); err != nil {
@@ -357,12 +389,22 @@ func score(docs []doc) results {
 		if res.Labels[i].Attempted != res.Labels[j].Attempted {
 			return res.Labels[i].Attempted
 		}
-		return res.Labels[i].Labelled > res.Labels[j].Labelled
+		if res.Labels[i].Labelled != res.Labels[j].Labelled {
+			return res.Labels[i].Labelled > res.Labels[j].Labelled
+		}
+		return res.Labels[i].Label < res.Labels[j].Label
 	})
 	for _, u := range unl {
 		res.Unlabelled = append(res.Unlabelled, u)
 	}
-	sort.Slice(res.Unlabelled, func(i, j int) bool { return res.Unlabelled[i].Count > res.Unlabelled[j].Count })
+	// Ties broken by class, so a rerun on the same data writes the same
+	// bytes and a diff of the committed report shows only what changed.
+	sort.Slice(res.Unlabelled, func(i, j int) bool {
+		if res.Unlabelled[i].Count != res.Unlabelled[j].Count {
+			return res.Unlabelled[i].Count > res.Unlabelled[j].Count
+		}
+		return res.Unlabelled[i].Class < res.Unlabelled[j].Class
+	})
 	return res
 }
 
@@ -496,6 +538,7 @@ func render(r results) string {
 	w("- **Labels this tier does not attempt are not misses.** Names, companies, addresses and dates are the model tier's, which is not run here.\n")
 	w("- **The label-to-class mapping is ours** and is printed below, so it can be argued with.\n")
 	w("- **Four rule changes were made after the first run of this report, and because of it:** Aadhaar no longer matches inside a longer spaced number or on an unspaced YYYYMMDDhhmm timestamp, an address with non-ASCII letters is matched whole, and IPv6 is detected (ruleset core-2026.12.25a). Their effect on these numbers is therefore not independent of this corpus. The baseline before them is in git at %s.\n\n", baselineCommit)
+	w("%s\n", panel.Markdown("bench/pii"))
 
 	w("## Labels the deterministic tier attempts\n\n")
 	w("| Gretel label | Labelled | Found | Recall | Well-formed values | Recall on well-formed |\n|---|---:|---:|---:|---:|---:|\n")
@@ -544,9 +587,74 @@ func render(r results) string {
 			w("- `%s`: %s\n", s.Label, strings.Join(ex, ", "))
 		}
 	}
+	writeDecisions(w, r)
 	w("\n## Mapping\n\n")
 	w("`email`→`pii.email`; `phone_number`→`pii.phone`; `iban`→`pci.iban`; `swift_bic_code`→`pci.swift_bic`; `credit_card_number`→`pci.card_number`; `bank_routing_number`→`pci.us_routing_number`; `bban`→`pii.bank_account_number`; `ipv4`,`ipv6`→`pii.ip_address`; `passport_number`→`pii.passport_number`; `driver_license_number`→`pii.driving_licence_number` or any `*_drivers_license`; `ssn`→any national-identifier class (`pii.<cc>_…`), because Gretel writes it per language; `api_key`→any `secret.*`/`provider.*`; `password`→any `secret.*`.\n")
 	return b.String()
+}
+
+// decisions say, per attempted label that falls short, which of its misses
+// are a rule choosing not to report and why, so that the headline recall is
+// a list of stated choices rather than a number to guess at. They are
+// statements about the ruleset, not about this run's values, and are
+// written beside the run's numbers so each can be checked against them.
+var decisions = []struct{ label, text string }{
+	{"bban", "**Not attempted, by decision.** A BBAN is a bank's domestic account format: no country code, no shared length, and for most countries no published check. Gretel's (`GPTZ91601562274667`) are letters and digits with nothing to say what they are, which is also what an order or tracking reference looks like. `pii.bank_account_number` reads an account number only beside a word for one. Inside an IBAN, the BBAN is found as the IBAN."},
+	{"bank_routing_number", "**Refused on purpose.** A routing number that fails the ABA check is not one any bank was issued, and most of these fail it (see *Well-formed values*)."},
+	{"credit_card_number", "**Refused on purpose.** A number that fails Luhn is not a card, and about half of these fail it; on the ones that pass, recall is in the last column."},
+	{"iban", "**Refused on purpose.** An IBAN that fails mod-97 is not an account; on the ones that pass, recall is in the last column."},
+	{"email", "**Placeholders.** The labels with no @ are template text (`[Consignee's Email Address]`), and no detector should find them."},
+	{"phone_number", "**Two choices.** Without a leading +, only North American numbers written with separators are read; a national format such as `069-847 96 07` or `0800 012 3456` is not, because groups of digits with no country code are how invoice and order numbers are written, and that is the model tier's call with context. And a North American number whose area code or exchange begins with 0 or 1 — `(123) 456-7890`, `1-800-123-4567` — is refused, because the numbering plan never assigns one, so it is a placeholder rather than somebody's number."},
+	{"swift_bic_code", "**Not a length defect.** The 11-character form with a branch code is read (`FQWFDELU634` after *SWIFT Code:* is found); a BIC is read only beside a word for one, because eight capitals are also a word. Ruleset core-2026.12.28a added the MT message fields that hold a BIC (`:52A:` to `:58A:`) and the Scandinavian *SWIFT-kod*/*BIC-kode* to those words, after this run; the corpus is not in the repository, so the effect is not measured here. A BIC in a table cell or a sentence that does not name it is still not read."},
+	{"password", "**Found only where it is named.** A password is reported beside a word for one — `password=`, `password: …`, *the password is …* — or in a connection string, a curl `-u` or a PowerShell `-AsPlainText`. A short random string with no such word is not a password to any rule here, because an identifier, a reference and a hash look the same."},
+	{"api_key", "**Found by vendor format or by name.** A key with its vendor's prefix is found anywhere; one without (`PGMSWCU7`, 36 hex digits) only beside a name that says key, token or secret. A bare random string is not reported: that is every hash, id and nonce in a log."},
+}
+
+func writeDecisions(w func(string, ...any), r results) {
+	byLabel := map[string]*labelStats{}
+	for _, s := range r.Labels {
+		byLabel[s.Label] = s
+	}
+	// Recall with what the rules refuse by construction taken out of the
+	// denominator: checksum failures and placeholder emails, then BBANs.
+	total, found, malformed, malformedFound := 0, 0, 0, 0
+	for _, s := range r.Labels {
+		if !s.Attempted {
+			continue
+		}
+		total += s.Labelled
+		found += s.Found
+		switch s.Label {
+		case "credit_card_number", "iban", "bank_routing_number":
+			malformed += s.Labelled - s.Valid
+			malformedFound += s.Found - s.ValidFound
+		case "email":
+			malformed += s.Labelled - s.WithAt
+			malformedFound += s.Found - s.WithAtFound
+		}
+	}
+	w("\n## Why the misses are misses\n\n")
+	w("Of %d attempted labels, %d hold a value the rules refuse by construction — a card, IBAN or routing number failing its own checksum, or an email label with no address in it. Without them, recall is %s. ",
+		total, malformed, pct(found-malformedFound, total-malformed))
+	if b, ok := byLabel["bban"]; ok {
+		w("Without the %d BBANs too, which are not attempted by decision, it is %s. ", b.Labelled, pct(found-malformedFound-b.Found, total-malformed-b.Labelled))
+	}
+	w("The rest, label by label:\n\n")
+	for _, d := range decisions {
+		s, ok := byLabel[d.label]
+		if !ok || !s.Attempted {
+			continue
+		}
+		w("- `%s` (%d of %d found): %s", d.label, s.Found, s.Labelled, d.text)
+		switch {
+		case s.Valid > s.ValidFound:
+			w(" %d that pass the check are missed, and are not yet explained.", s.Valid-s.ValidFound)
+		case s.WithAt > s.WithAtFound:
+			w(" %d that hold an @ are missed, and are not yet explained.", s.WithAt-s.WithAtFound)
+		}
+		w("\n")
+	}
+	w("\nThe other attempted labels — `ssn`, `driver_license_number`, `passport_number`, `ipv4`, `ipv6` — are read beside their names or in their issuers' formats, and their misses are not yet sorted into choices and defects.\n")
 }
 
 func sumUnl(u []*unlabelled) int {

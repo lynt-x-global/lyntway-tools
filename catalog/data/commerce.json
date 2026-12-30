@@ -65,20 +65,6 @@
     "doc": "https://developer.loyverse.com/docs/API-Reference__v1.0.yaml"
   },
   {
-    "name": "malomo",
-    "url": "https://api.gomalomo.com",
-    "vertical": "commerce",
-    "surface": "http",
-    "auth_scheme": "bearer",
-    "key_prefixes": [
-      "sk_"
-    ],
-    "probe_path": "/orders",
-    "label": "Malomo",
-    "note": "Malomo's post-purchase tracking API for orders and shipments, with the secret key as a bearer token. Malomo's publishable key is for its browser script and does not reach this API.",
-    "doc": "https://docs.gomalomo.com/authentication"
-  },
-  {
     "name": "onfleet",
     "url": "https://onfleet.com",
     "vertical": "commerce",

@@ -258,6 +258,12 @@ func refusalMessage(hits []keyHit) string {
 	} else {
 		fmt.Fprintf(&b, "That looks like %s %s (…%s).", article(first.Label), first.Label, first.Last4)
 	}
+	// A refusal over a prompt that visibly holds no key reads as a false
+	// alarm and teaches the person to add lyntway:allow without looking.
+	// Naming the encoding is what makes the refusal believable.
+	if first.Decoded != "" {
+		fmt.Fprintf(&b, " Found after %s.", describeDecoded(first.Decoded))
+	}
 	if len(hits) > 1 {
 		fmt.Fprintf(&b, " %d more found.", len(hits)-1)
 	}

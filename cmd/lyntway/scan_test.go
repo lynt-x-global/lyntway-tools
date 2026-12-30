@@ -331,7 +331,7 @@ func TestScanDiffReportsOnlyWhatTheBranchAdded(t *testing.T) {
 	git("checkout", "-q", "feature")
 	write("app.txt", "hello\n"+tGitHub+"\n") // uncommitted, also counts
 
-	hits, added, err := scanDiff(dir, "main")
+	hits, added, _, err := scanDiff(dir, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestScanDiffReportsOnlyWhatTheBranchAdded(t *testing.T) {
 		t.Errorf("got %v, want %q", got, want)
 	}
 
-	if _, _, err := scanDiff(dir, "no-such-branch"); err == nil || !strings.Contains(err.Error(), "git:") {
+	if _, _, _, err := scanDiff(dir, "no-such-branch"); err == nil || !strings.Contains(err.Error(), "git:") {
 		t.Errorf("an unknown revision should surface git's message, got %v", err)
 	}
 
@@ -418,7 +418,7 @@ func TestScanStagedScansTheIndex(t *testing.T) {
 	}
 	git("add", "env.txt")
 
-	hits, _, err := scanStaged(dir)
+	hits, _, _, err := scanStaged(dir)
 	if err != nil {
 		t.Fatalf("scanStaged: %v", err)
 	}
@@ -431,7 +431,7 @@ func TestScanStagedScansTheIndex(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "later.txt"), []byte("OPENAI_API_KEY=sk-proj-"+strings.Repeat("z", 48)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	after, _, err := scanStaged(dir)
+	after, _, _, err := scanStaged(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

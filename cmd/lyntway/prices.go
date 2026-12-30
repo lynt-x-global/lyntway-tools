@@ -13,21 +13,29 @@ import (
 	"github.com/lynt-x-global/lyntway-tools/usage"
 )
 
-// What a session cost, at a price nobody here published.
+// What a session cost, priced exactly as the console prices it.
 //
-// # Why there is no built-in table
+// # Why the console's table, and the console's order
 //
-// We do not know what anybody pays. Providers change list prices without
-// notice, negotiated rates differ, discounts and committed-use agreements
-// are private, and a figure produced from a stale table would be the one
-// number on this tool a finance team would copy into a spreadsheet and
-// never check again. A wrong cost is worse than no cost: it is believed.
+// This used to have no built-in table and to match ~/.lyntway/prices.json
+// by longest prefix. The console used the compiled-in list price table and
+// exact names. So the same session read as an estimate in the console and
+// "no price set" here, and a book holding "gpt-4o" priced gpt-4o-mini at
+// gpt-4o's rate, sixteen times too high. Both now ask usage.Book, in one
+// order: a price in prices.json or --price for the model ("Your price"),
+// then the provider's list price with the day it was checked, then
+// unknown. The CLI has no routes, so the console's route price has no
+// counterpart here.
 //
-// So the prices are the person's own, read from ~/.lyntway/prices.json or
-// given for one run with --price. Every figure made from them is labelled
-// as an estimate at a price they entered, and models with no price are
-// named rather than quietly left out of the total — a total that silently
-// dropped them would read as the whole bill.
+// A key in prices.json is matched by the model's exact name, or by the
+// name with its dating suffix removed, so "claude-opus-4" still prices
+// "claude-opus-4-20250514". A key that relied on being a prefix of other
+// names ("claude", "gpt-4o" for gpt-4o-mini) no longer matches them; that
+// was the defect, not a convenience.
+//
+// Every figure is labelled with the price it was made at, and models with
+// no price are named rather than quietly left out of the total — a total
+// that silently dropped them would read as the whole bill.
 //
 // The token counts underneath are a separate matter and need no price at
 // all. They are what the provider reported in its own response, which is
@@ -38,15 +46,16 @@ type priceBook struct {
 	// Currency is a label echoed beside an estimate, nothing more.
 	Currency string `json:"currency,omitempty"`
 
-	// Models is keyed by a model name or any prefix of one, so
-	// "claude-opus-4" prices "claude-opus-4-20250514" without anybody
-	// having to track dated builds. The longest matching key wins.
+	// Models is keyed by a model name; see the matching rule above.
 	Models map[string]modelPrice `json:"models"`
 }
 
 type modelPrice struct {
 	In  float64 `json:"in"`
 	Out float64 `json:"out"`
+	// CachedIn is optional, as in the console: absent prices cached input
+	// at the full input rate and says so; zero says it was free.
+	CachedIn *float64 `json:"cached_in,omitempty"`
 }
 
 func pricesPath() (string, error) {
@@ -58,7 +67,7 @@ func pricesPath() (string, error) {
 }
 
 // loadPriceBook reads the file if there is one. Absent is the ordinary
-// case and not an error: the token counts stand on their own.
+// case and not an error: list prices and token counts stand on their own.
 func loadPriceBook() (priceBook, error) {
 	var pb priceBook
 	path, err := pricesPath()
@@ -74,18 +83,20 @@ func loadPriceBook() (priceBook, error) {
 	}
 	if err := json.Unmarshal(raw, &pb); err != nil {
 		// Refused rather than ignored. A price file that silently did not
-		// load would produce a session priced at nothing, which reads as
-		// free rather than as unconfigured.
+		// load would price a session at list prices the person had said
+		// they do not pay.
 		return pb, fmt.Errorf("%s is not a price file: %w", path, err)
 	}
 	for name, p := range pb.Models {
-		if err := usage.ValidPrice(usage.Price{
-			Upstream: name, PricePerMillionIn: p.In, PricePerMillionOut: p.Out, Currency: pb.Currency,
-		}); err != nil {
+		if err := usage.ValidPrice(p.price(name, pb.Currency)); err != nil {
 			return priceBook{}, fmt.Errorf("%s: %s: %w", path, name, err)
 		}
 	}
 	return pb, nil
+}
+
+func (p modelPrice) price(model, currency string) usage.Price {
+	return usage.Price{Model: model, PricePerMillionIn: p.In, PricePerMillionOut: p.Out, PricePerMillionCachedIn: p.CachedIn, Currency: currency}
 }
 
 // applyPriceFlags folds --price MODEL=IN/OUT into the book, overriding the
@@ -110,73 +121,84 @@ func applyPriceFlags(pb priceBook, flags []string, currency string) (priceBook, 
 		if err1 != nil || err2 != nil {
 			return pb, fmt.Errorf("--price %q: the rates must be numbers per million tokens", f)
 		}
-		p := usage.Price{Upstream: name, PricePerMillionIn: inV, PricePerMillionOut: outV, Currency: pb.Currency}
-		if err := usage.ValidPrice(p); err != nil {
+		mp := modelPrice{In: inV, Out: outV}
+		if err := usage.ValidPrice(mp.price(name, pb.Currency)); err != nil {
 			return pb, fmt.Errorf("--price %s: %w", name, err)
 		}
 		if pb.Models == nil {
 			pb.Models = map[string]modelPrice{}
 		}
-		pb.Models[name] = modelPrice{In: inV, Out: outV}
+		pb.Models[name] = mp
 	}
 	return pb, nil
 }
 
-// priceFor finds the longest key that prefixes this model's name.
-//
-// Longest rather than first, because a book holding both "gpt-4o" and
-// "gpt-4o-mini" must price gpt-4o-mini at the mini rate — and map
-// iteration has no order, so "first match" would price it differently on
-// different runs.
-func (pb priceBook) priceFor(model string) (usage.Price, bool) {
-	if model == "" || len(pb.Models) == 0 {
-		return usage.Price{}, false
+// book is the person's prices over the compiled-in list price table: the
+// same book the console builds, with no route prices.
+func (pb priceBook) book() usage.Book {
+	models := make([]usage.Price, 0, len(pb.Models))
+	for name, p := range pb.Models {
+		models = append(models, p.price(name, pb.Currency))
 	}
-	best := ""
-	for key := range pb.Models {
-		if strings.HasPrefix(model, key) && len(key) > len(best) {
-			best = key
-		}
-	}
-	if best == "" {
-		return usage.Price{}, false
-	}
-	p := pb.Models[best]
-	return usage.Price{
-		Upstream:           best,
-		PricePerMillionIn:  p.In,
-		PricePerMillionOut: p.Out,
-		Currency:           pb.Currency,
-	}, true
+	return usage.NewBook(usage.ListPrices(), models, nil)
+}
+
+// pricedModel is one model's line of the estimate.
+type pricedModel struct {
+	Model    string
+	Label    string
+	Matched  string
+	Currency string
+	Amount   float64
 }
 
 // sessionCost is what a run's token figures come to, and what they do not.
 type sessionCost struct {
-	Amount   float64
-	Currency string
+	// Amounts is per currency label: a price typed in EUR and a list price
+	// in USD cannot be added, and a total that did would be wrong in a way
+	// nobody could see.
+	Amounts map[string]float64
 
 	// Priced and Unpriced name the models in each state. A total is only
 	// readable beside the list of what it left out.
-	Priced   []string
+	Priced   []pricedModel
 	Unpriced []string
+
+	// UnpricedTokens are cache tokens on a priced model that had no rate,
+	// CachedAtFullRate cached input priced at the full input rate: the
+	// same two caveats the console prints.
+	UnpricedTokens, CachedAtFullRate int64
+	Tiered                           bool
+}
+
+func countsOf(u usage.TokenUsage) usage.Counts {
+	return usage.Counts{Input: u.Input, Output: u.Output, CachedInput: u.CachedInput, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 }
 
 // costOf prices what was counted. The bool is false when no model in the
-// session had a price, which is the common case and not a failure.
+// session had a price.
 func costOf(pb priceBook, tokens map[string]usage.TokenUsage) (sessionCost, bool) {
-	out := sessionCost{Currency: pb.Currency}
+	book := pb.book()
+	out := sessionCost{Amounts: map[string]float64{}}
 	for model, u := range tokens {
-		p, ok := pb.priceFor(model)
-		if !ok {
+		p := book.Price("", model)
+		if p.Rate == nil {
 			out.Unpriced = append(out.Unpriced, displayModel(model))
 			continue
 		}
-		out.Amount += p.Estimate(u.Input, u.Output).Amount
-		out.Priced = append(out.Priced, displayModel(model))
+		amount, unpriced, full := p.Rate.Cost(countsOf(u))
+		out.Amounts[p.Currency] += amount
+		out.UnpricedTokens += unpriced
+		out.CachedAtFullRate += full
+		out.Tiered = out.Tiered || p.Rate.ContextTiered
+		out.Priced = append(out.Priced, pricedModel{Model: displayModel(model), Label: p.Label, Matched: p.Matched,
+			Currency: p.Currency, Amount: usage.RoundMoney(amount)})
 	}
-	sort.Strings(out.Priced)
+	sort.Slice(out.Priced, func(i, j int) bool { return out.Priced[i].Model < out.Priced[j].Model })
 	sort.Strings(out.Unpriced)
-	out.Amount = usage.RoundMoney(out.Amount)
+	for c, a := range out.Amounts {
+		out.Amounts[c] = usage.RoundMoney(a)
+	}
 	return out, len(out.Priced) > 0
 }
 

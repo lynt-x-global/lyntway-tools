@@ -544,11 +544,28 @@ func (d *decoder) scanViews(all []*decView) []Span {
 		}
 		var only func(Class) bool
 		if secrets {
-			only = func(c Class) bool { return HasClassPrefix(c, "secret") }
+			only = confinedViewMayReport
 		}
 		out = append(out, d.mapBack(d.rs.scan(arena, only), offsets, views)...)
 	}
 	return out
+}
+
+// confinedViewMayReport says what a view confined by secretsOnly may
+// report: credentials, and the terms a tenant listed themselves.
+//
+// The confinement exists because a built-in heuristic run over decoded
+// base64 or a JSON string's escapes finds phone-shaped digits and names in
+// text nobody meant as prose. A tenant's term is not a heuristic: it is a
+// word they wrote down and asked to have found, and it was being lost to
+// the most ordinary encoding there is. A JSON encoder that escapes
+// non-ASCII — Python's does by default — sends "Falcon Ridge" with a
+// no-break space or an en dash as Falcon\u00a0Ridge or Falcon\u2013Ridge,
+// and the gateway, reading the body as sent, let both through a rule that
+// blocked the same words typed plainly. Custom classes are always under
+// "custom." (httpapi refuses any other), so no built-in class is widened.
+func confinedViewMayReport(c Class) bool {
+	return HasClassPrefix(c, "secret") || HasClassPrefix(c, "custom")
 }
 
 // release scans the views from mark on — a piece and everything decoded
@@ -627,7 +644,7 @@ func (d *decoder) mapBack(spans []Span, offsets []int, views []*decView) []Span 
 		if b > len(v.text) || a >= b {
 			continue
 		}
-		if v.secretsOnly && !HasClassPrefix(sp.Class, "secret") {
+		if v.secretsOnly && !confinedViewMayReport(sp.Class) {
 			continue
 		}
 		if !v.secretsOnly && sp.Confidence < ConfidenceModerate {
@@ -1483,7 +1500,7 @@ func decEscapeRuns(d *decoder, v *decView) {
 					ge, saved = j, saved+shorter
 				} else {
 					if gs >= 0 {
-						decEscapes(d, v, gs, ge, ge-gs-saved, kind)
+						decEscapesWidened(d, v, gs, ge, kind)
 					}
 					gs, ge, saved = i, j, shorter
 				}
@@ -1491,9 +1508,44 @@ func decEscapeRuns(d *decoder, v *decView) {
 			i = j
 		}
 		if gs >= 0 {
-			decEscapes(d, v, gs, ge, ge-gs-saved, kind)
+			decEscapesWidened(d, v, gs, ge, kind)
 		}
 	}
+}
+
+// decEscapeReach is how far past an escaped group its view reaches into
+// the plain words either side.
+//
+// A group is the escaped tokens alone, which is all a credential needs: a
+// key is one token. A phrase is not. "F\u0430lcon Ridge" — a Cyrillic
+// letter as an encoder that guarantees ASCII writes it — decoded to a view
+// holding "F\u0430lcon" and nothing after it, so a rule for the two words never
+// saw them together, and the gateway let through what the same rule
+// blocked typed plainly. Words either side are taken up to this many
+// bytes, never across a quote, so a view does not run out of the string
+// it belongs to. The length a tenant's term may be.
+const decEscapeReach = 128
+
+// decEscapesWidened decodes the group from:to with the plain words around
+// it, within decEscapeReach and the enclosing string.
+func decEscapesWidened(d *decoder, v *decView, from, to int, kind *decEscapeKind) {
+	text := v.text
+	quote := func(c byte) bool { return decEscapeRunEnd(c) && !decSpace(c) }
+	for floor := from - decEscapeReach; from > 0 && from > floor && !quote(text[from-1]); {
+		from--
+	}
+	for ceil := to + decEscapeReach; to < len(text) && to < ceil && !quote(text[to]); {
+		to++
+	}
+	// Whole tokens only, so a widened edge never starts or ends inside a
+	// word or an escape: back to the nearest space, or not widened.
+	for from > 0 && !decSpace(text[from-1]) && !quote(text[from-1]) {
+		from++
+	}
+	for to < len(text) && !decSpace(text[to]) && !quote(text[to]) {
+		to--
+	}
+	decEscapes(d, v, from, to, decEscapedSize(text, from, to, kind), kind)
 }
 
 // decEscapes decodes text[from:to], which decodes to about size bytes.

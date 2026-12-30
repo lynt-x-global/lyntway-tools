@@ -58,6 +58,15 @@ type keyHit struct {
 
 	Last4 string
 
+	// Decoded names what had to be undone before the rules could read the
+	// value — "base64", "percent", "zero-width", "base64/percent" — in the
+	// gateway's own vocabulary (detect.Decoding.Via), and is empty when
+	// the value sits in the file as written. Reported because a finding
+	// on a line that shows no key is a finding nobody believes: the line
+	// holds an opaque blob, and the reader has to be told the blob is the
+	// key in another form before they will go and rotate it.
+	Decoded string
+
 	// Upstream is set when `keys migrate` could hold this key. A GitHub
 	// token or a private key is reported and cannot be migrated, and the
 	// advice printed beside it must not say otherwise.
@@ -244,6 +253,19 @@ func classForPrefix(prefix string) detect.Class {
 // findKeys reports every credential in text, with 1-based line numbers
 // offset by firstLine-1 so a hunk of a diff can be scanned in place.
 func findKeys(text string, firstLine int) []keyHit {
+	hits, _ := findKeysDecoding(text, firstLine)
+	return hits
+}
+
+// findKeysDecoding is findKeys, and also whether the decoder stopped at
+// one of its limits with encoded text left unread (detect.DecodeStats).
+//
+// The scan's own reports need that and the yes/no callers do not. A
+// file where decoding stopped was still read as written, so it is not
+// a skipped file — but "no keys" over it is a claim about the plain
+// bytes only, and the report has to say which files that is true of,
+// the same way it names the files it did not open at all.
+func findKeysDecoding(text string, firstLine int) ([]keyHit, bool) {
 	if firstLine < 1 {
 		firstLine = 1
 	}
@@ -268,8 +290,29 @@ func findKeys(text string, firstLine int) []keyHit {
 	// The gateway's rules first: they see the whole text, so a private
 	// key block spanning many lines is one finding at the line it starts.
 	// The ones that cannot name a vendor wait until the end.
+	//
+	// ScanDecoded and not Scan, because that is what the gateway runs and
+	// what a model does: it reads a key through base64, hex, percent- and
+	// \u-escapes, a zero-width space, a Cyrillic letter in the prefix, or
+	// a key split across two string literals. Until December 2026 this
+	// finder read only the bytes as written, so `lyntway scan` caught one
+	// in five of the benchmark's encoded tier-1 keys while the gateway
+	// caught all but a handful — and the first thing a sceptic pastes into
+	// a secret scanner is a base64'd key. A decoded span starts at the
+	// encoded bytes, so the line reported is the line the blob sits on,
+	// and the class filter and placeholder check below read the decoded
+	// value exactly as they read a plain one.
+	//
+	// Every caller of findKeys gets this, deliberately: the pre-commit
+	// hook, --diff and --staged in CI, --history, the prompt hook and the
+	// device's look at keys at rest all ask "is a credential in here", and
+	// none of them is a place where a key in another encoding is less of
+	// a key. The work is bounded per call by the decoder's own limits
+	// (detect/decode.go), so a hostile file costs a multiple of its
+	// length and no more.
 	var unnamed []detect.Span
-	for _, sp := range credentialRules.Scan([]byte(text)) {
+	spans, decoding := credentialRules.ScanDecoded([]byte(text))
+	for _, sp := range spans {
 		if !detect.HasClassPrefix(sp.Class, "secret") {
 			continue
 		}
@@ -286,6 +329,7 @@ func findKeys(text string, firstLine int) []keyHit {
 			Label:    detect.Label(sp.Class),
 			Class:    string(sp.Class),
 			Last4:    last4(sp.Value),
+			Decoded:  decodedVia(sp),
 			Upstream: classUpstreams[sp.Class],
 		}
 		if retainValues {
@@ -386,10 +430,11 @@ func findKeys(text string, firstLine int) []keyHit {
 			continue
 		}
 		hit := keyHit{
-			Line:  firstLine + line,
-			Label: detect.Label(sp.Class),
-			Class: string(sp.Class),
-			Last4: last4(sp.Value),
+			Line:    firstLine + line,
+			Label:   detect.Label(sp.Class),
+			Class:   string(sp.Class),
+			Last4:   last4(sp.Value),
+			Decoded: decodedVia(sp),
 		}
 		if retainValues {
 			hit.value = sp.Value
@@ -399,7 +444,67 @@ func findKeys(text string, firstLine int) []keyHit {
 	}
 
 	sort.SliceStable(hits, func(a, b int) bool { return hits[a].Line < hits[b].Line })
-	return hits
+	return hits, decoding.Exhausted
+}
+
+// decodedVia is the span's Decoding.Via, or empty for a value found as
+// written.
+func decodedVia(sp detect.Span) string {
+	if sp.Decoded == nil {
+		return ""
+	}
+	return sp.Decoded.Via
+}
+
+// decodedPhrases say, in a person's words, what each step of a Via undid.
+// A step missing here is printed as its own name, so one the decoder
+// gains later reads tersely rather than vanishing from the explanation.
+var decodedPhrases = map[string]string{
+	"base64":           "base64-decoding",
+	"hex":              "hex-decoding",
+	"percent":          "percent-decoding",
+	"unicode-escape":   `undoing \u-escapes`,
+	"html-entity":      "undoing HTML entities",
+	"quoted-printable": "quoted-printable decoding",
+	"spaced":           "removing the spaces inside it",
+	"concatenation":    "joining string literals",
+	"zero-width":       "removing invisible characters",
+	"bidi":             "removing direction controls",
+	"lookalike":        "reading lookalike letters as Latin",
+}
+
+// describeDecoded turns a Via into the words that follow "found after":
+// "base64/percent" is "base64-decoding, then percent-decoding". Layers
+// are separated by "/" outermost first, which is the order they were
+// undone in; steps applied together in one pass by "+".
+func describeDecoded(via string) string {
+	if via == "" {
+		return ""
+	}
+	var layers []string
+	for _, layer := range strings.Split(via, "/") {
+		var steps []string
+		for _, step := range strings.Split(layer, "+") {
+			if p, ok := decodedPhrases[step]; ok {
+				steps = append(steps, p)
+			} else {
+				steps = append(steps, step)
+			}
+		}
+		layers = append(layers, strings.Join(steps, " and "))
+	}
+	return strings.Join(layers, ", then ")
+}
+
+// displayLabel is the label with how the value was read, for the outputs a
+// person reads. JSON and SARIF keep the label unchanged and carry the Via
+// in a field of its own, so a consumer matching on "OpenAI key" still
+// matches.
+func (h keyHit) displayLabel() string {
+	if h.Decoded == "" {
+		return h.Label
+	}
+	return h.Label + " (found after " + describeDecoded(h.Decoded) + ")"
 }
 
 // upstreamLabel names a provider key the way detect.Label would, so the
@@ -458,6 +563,11 @@ func scanCommand(args []string) error {
 			"the key. Exits 1 when anything is found, so it can gate a commit or a\n"+
 			"pull request. A line carrying the word "+allowMarker+" is skipped.\n"+
 			"\n"+
+			"A key is read through base64, hex, percent- and \\u-escapes, invisible\n"+
+			"characters, lookalike letters and string concatenation, as the gateway\n"+
+			"reads it, and reported on the line the encoded value starts on with what\n"+
+			"was undone: \"OpenAI key (found after base64-decoding)\".\n"+
+			"\n"+
 			"--history answers a different question: not what is about to leave, but\n"+
 			"what is still in here. Deleting a key from a file does not remove it from\n"+
 			"the commit that added it, and every other view reports that repository\n"+
@@ -500,7 +610,7 @@ func scanCommand(args []string) error {
 		if fs.NArg() == 1 {
 			rev = fs.Arg(0)
 		}
-		found, commits, err := scanHistory(".", rev)
+		found, commits, partial, err := scanHistoryDecoding(".", rev)
 		if err != nil {
 			return err
 		}
@@ -514,11 +624,12 @@ func scanCommand(args []string) error {
 				"and --history reports commits; use --format json")
 		}
 		if *format == "json" {
-			if err := printHistoryJSON(found, commits); err != nil {
+			if err := printHistoryJSON(found, commits, partial); err != nil {
 				return err
 			}
 		} else {
 			printHistory(found, commits)
+			printPartlyDecodedCommits(partial)
 		}
 		if len(found) == 0 {
 			return nil
@@ -530,6 +641,7 @@ func scanCommand(args []string) error {
 		hits    []keyHit
 		scanned int
 		skips   []skippedFile
+		partial []string
 		unit    string
 		err     error
 	)
@@ -540,20 +652,20 @@ func scanCommand(args []string) error {
 		if fs.NArg() > 0 {
 			return fmt.Errorf("--staged scans the index; paths cannot be given with it")
 		}
-		hits, scanned, err = scanStaged(".")
+		hits, scanned, partial, err = scanStaged(".")
 		unit = "staged line"
 	case *base != "":
 		if fs.NArg() > 0 {
 			return fmt.Errorf("--diff scans the repository's changes; paths cannot be given with it")
 		}
-		hits, scanned, err = scanDiff(".", *base)
+		hits, scanned, partial, err = scanDiff(".", *base)
 		unit = "added line"
 	default:
 		paths := fs.Args()
 		if len(paths) == 0 {
 			paths = []string{"."}
 		}
-		hits, scanned, skips, err = scanPaths(paths)
+		hits, scanned, skips, partial, err = scanPathsDecoding(paths)
 		unit = "file"
 	}
 	if err != nil {
@@ -574,7 +686,7 @@ func scanCommand(args []string) error {
 	if *format == "json" || *format == "sarif" {
 		var err error
 		if *format == "json" {
-			err = printScanJSON(found, declared, scanned, unit, skips)
+			err = printScanJSON(found, declared, scanned, unit, skips, partial)
 		} else {
 			// A clean SARIF run still uploads: code scanning closes a
 			// finding when the run that would report it comes back empty,
@@ -597,15 +709,16 @@ func scanCommand(args []string) error {
 			continue
 		}
 		if *check {
-			fmt.Fprintf(stdout, "%s:%d\t%s\t…%s\t%s\n", h.File, h.Line, h.Label, h.Last4, h.Live)
+			fmt.Fprintf(stdout, "%s:%d\t%s\t…%s\t%s\n", h.File, h.Line, h.displayLabel(), h.Last4, h.Live)
 			continue
 		}
-		fmt.Fprintf(stdout, "%s:%d\t%s\t…%s\n", h.File, h.Line, h.Label, h.Last4)
+		fmt.Fprintf(stdout, "%s:%d\t%s\t…%s\n", h.File, h.Line, h.displayLabel(), h.Last4)
 	}
 	if len(found) == 0 {
 		fmt.Fprintf(stdout, "No provider keys in %d %s%s.\n", scanned, unit, pluralS(scanned))
 	}
 	printSkipped(skips, *format)
+	printPartlyDecoded(partial, *format)
 	printDeclared(declared, *format)
 	if len(found) == 0 {
 		return nil
@@ -657,6 +770,40 @@ func printSkipped(skips []skippedFile, format string) {
 			break
 		}
 		fmt.Fprintf(stdout, "  %s — %s\n", s.Path, s.Reason)
+	}
+}
+
+// printPartlyDecoded names the files where decoding stopped at one of its
+// limits (see detect/decode.go) with encoded text left unread.
+//
+// Each was read as written, and is counted among the files scanned; what
+// is not true of it is that every base64 or escaped run in it was read
+// through. Said the way printSkipped says what it did not open, because a
+// scanner that claims to read through encodings and quietly stops is the
+// half-scanned payload reported as a full scan. Rare in practice — two of
+// this repository's 2,061 files when it was written — and a notice rather
+// than a warning, since nothing in them was skipped.
+func printPartlyDecoded(partial []string, format string) {
+	if len(partial) == 0 {
+		return
+	}
+	const why = "decoding stopped at its limit, so encoded text in it may not have been read through; the text as written was read"
+	if format == "github" {
+		for _, p := range partial {
+			fmt.Fprintf(stdout, "::notice file=%s::Read as written; %s.\n", p, why)
+		}
+		return
+	}
+	fmt.Fprintf(stdout, "\n%d file%s read as written, but %s:\n", len(partial), pluralS(len(partial)),
+		"decoding stopped at its limit, so encoded text in "+map[bool]string{true: "it", false: "them"}[len(partial) == 1]+
+			" may not have been read through")
+	const show = 10
+	for i, p := range partial {
+		if i == show {
+			fmt.Fprintf(stdout, "  … and %d more\n", len(partial)-show)
+			break
+		}
+		fmt.Fprintf(stdout, "  %s\n", p)
 	}
 }
 
@@ -720,7 +867,7 @@ func printDeclared(declared []keyHit, format string) {
 	fmt.Fprintf(stdout, "\n%d value%s in a secret scanner's own configuration, not counted above:\n",
 		len(declared), pluralS(len(declared)))
 	for _, h := range declared {
-		fmt.Fprintf(stdout, "  %s:%d\t%s\t…%s\n", h.File, h.Line, h.Label, h.Last4)
+		fmt.Fprintf(stdout, "  %s:%d\t%s\t…%s\n", h.File, h.Line, h.displayLabel(), h.Last4)
 	}
 	for _, f := range names {
 		fmt.Fprintf(stdout, "\n%s is a %s: it exists to list strings that are not secrets.\n", f, files[f])
@@ -766,7 +913,7 @@ func githubAnnotation(h keyHit) string {
 	prop := func(s string) string {
 		return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C").Replace(s)
 	}
-	msg := fmt.Sprintf("%s ending …%s. Rotate it; a key in a commit is in every clone.", h.Label, h.Last4)
+	msg := fmt.Sprintf("%s ending …%s. Rotate it; a key in a commit is in every clone.", h.displayLabel(), h.Last4)
 	if h.Upstream != "" {
 		msg += " Move it out of the file with `lyntway keys migrate`."
 	}
@@ -808,6 +955,15 @@ func githubNotice(h keyHit) string {
 // the walk collects paths in the order it met them, the pool fills a slot
 // per path, and the slots are flattened in that same order afterwards.
 func scanPaths(paths []string) ([]keyHit, int, []skippedFile, error) {
+	hits, scanned, skips, _, err := scanPathsDecoding(paths)
+	return hits, scanned, skips, err
+}
+
+// scanPathsDecoding is scanPaths, and also the files that were read but
+// where decoding stopped at its limits — kept apart from skips, which are
+// files nothing opened and are not counted as scanned, so that a caller
+// counting "skipped as binary or too large" does not count these.
+func scanPathsDecoding(paths []string) ([]keyHit, int, []skippedFile, []string, error) {
 	const maxSize = 4 << 20
 
 	var files []string
@@ -815,7 +971,7 @@ func scanPaths(paths []string) ([]keyHit, int, []skippedFile, error) {
 	for _, root := range paths {
 		info, err := os.Stat(root)
 		if err != nil {
-			return nil, 0, nil, err
+			return nil, 0, nil, nil, err
 		}
 		walk := func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -846,20 +1002,21 @@ func scanPaths(paths []string) ([]keyHit, int, []skippedFile, error) {
 		}
 		if !info.IsDir() {
 			if err := walk(root, fs.FileInfoToDirEntry(info), nil); err != nil {
-				return nil, 0, nil, err
+				return nil, 0, nil, nil, err
 			}
 			continue
 		}
 		if err := filepath.WalkDir(root, walk); err != nil {
-			return nil, 0, nil, err
+			return nil, 0, nil, nil, err
 		}
 	}
 
 	type slot struct {
-		hits    []keyHit
-		counted bool
-		binary  bool
-		err     error
+		hits      []keyHit
+		counted   bool
+		binary    bool
+		exhausted bool
+		err       error
 	}
 	slots := make([]slot, len(files))
 
@@ -898,7 +1055,9 @@ func scanPaths(paths []string) ([]keyHit, int, []skippedFile, error) {
 				// travels further than a key in a .env.
 				concept, isConcept := okfConceptOf(path, body)
 				declared := declaringFiles[filepath.Base(path)]
-				for _, h := range findKeys(string(body), 1) {
+				found, exhausted := findKeysDecoding(string(body), 1)
+				slots[i].exhausted = exhausted
+				for _, h := range found {
 					h.File = filepath.ToSlash(path)
 					if isConcept {
 						h.Concept = &concept
@@ -913,10 +1072,11 @@ func scanPaths(paths []string) ([]keyHit, int, []skippedFile, error) {
 
 	var hits []keyHit
 	var scanned int
+	var partial []string
 	skips := oversize
 	for i := range slots {
 		if slots[i].err != nil {
-			return nil, 0, nil, slots[i].err
+			return nil, 0, nil, nil, slots[i].err
 		}
 		if slots[i].binary {
 			skips = append(skips, skippedFile{
@@ -928,10 +1088,13 @@ func scanPaths(paths []string) ([]keyHit, int, []skippedFile, error) {
 		if slots[i].counted {
 			scanned++
 		}
+		if slots[i].exhausted {
+			partial = append(partial, filepath.ToSlash(files[i]))
+		}
 		hits = append(hits, slots[i].hits...)
 	}
 	sort.Slice(skips, func(a, b int) bool { return skips[a].Path < skips[b].Path })
-	return hits, scanned, skips, nil
+	return hits, scanned, skips, partial, nil
 }
 
 func isBinary(body []byte) bool {
@@ -949,9 +1112,12 @@ func isBinary(body []byte) bool {
 // since the branch was cut, reversed, and a key somebody else removed
 // on main would be reported as added here. Uncommitted changes are
 // included, since a pre-commit check is exactly when they matter.
-func scanDiff(dir, base string) ([]keyHit, int, error) {
+//
+// The third value is the files where decoding stopped at its limits, as
+// scanPathsDecoding reports them.
+func scanDiff(dir, base string) ([]keyHit, int, []string, error) {
 	if strings.HasPrefix(base, "-") {
-		return nil, 0, fmt.Errorf("--diff needs a revision, not %q", base)
+		return nil, 0, nil, fmt.Errorf("--diff needs a revision, not %q", base)
 	}
 	args := []string{"diff", "--merge-base", base, "--unified=0", "--no-color", "--no-ext-diff", "--diff-filter=ACMR", "--"}
 	out, err := gitOutput(dir, args...)
@@ -961,10 +1127,10 @@ func scanDiff(dir, base string) ([]keyHit, int, error) {
 		out, err = gitOutput(dir, append([]string{"diff", base}, args[3:]...)...)
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	hits, lines := parseDiff(out)
-	return hits, lines, nil
+	hits, lines, partial := parseDiffDecoding(out)
+	return hits, lines, partial, nil
 }
 
 // scanStaged scans exactly what is about to be committed.
@@ -975,14 +1141,14 @@ func scanDiff(dir, base string) ([]keyHit, int, error) {
 // "flag provided but not defined: -staged" and exit 2. The hook is the
 // other half of this: a scan that gates a commit should be able to look at
 // the index rather than the working tree, which is what --cached is.
-func scanStaged(dir string) ([]keyHit, int, error) {
+func scanStaged(dir string) ([]keyHit, int, []string, error) {
 	out, err := gitOutput(dir, "diff", "--cached", "--unified=0", "--no-color",
 		"--no-ext-diff", "--diff-filter=ACMR", "--")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	hits, lines := parseDiff(out)
-	return hits, lines, nil
+	hits, lines, partial := parseDiffDecoding(out)
+	return hits, lines, partial, nil
 }
 
 func gitOutput(dir string, args ...string) ([]byte, error) {
@@ -1011,6 +1177,13 @@ func gitOutput(dir string, args ...string) ([]byte, error) {
 // Consecutive added lines are scanned together so a private key block
 // pasted in whole is found by the rule that needs to see all of it.
 func parseDiff(diff []byte) ([]keyHit, int) {
+	hits, added, _ := parseDiffDecoding(diff)
+	return hits, added
+}
+
+// parseDiffDecoding is parseDiff, and also each file, once, in which
+// decoding stopped at its limits in some block of added lines.
+func parseDiffDecoding(diff []byte) ([]keyHit, int, []string) {
 	var (
 		hits    []keyHit
 		file    string
@@ -1018,6 +1191,7 @@ func parseDiff(diff []byte) ([]keyHit, int) {
 		added   int
 		block   []string
 		blockAt int
+		partial []string
 	)
 	flush := func() {
 		if len(block) == 0 {
@@ -1028,7 +1202,11 @@ func parseDiff(diff []byte) ([]keyHit, int) {
 		// GitHub Action, which is the one change nobody should have to
 		// argue with a secret scanner about.
 		declared := declaringFiles[path.Base(file)]
-		for _, h := range findKeys(strings.Join(block, "\n"), blockAt) {
+		found, exhausted := findKeysDecoding(strings.Join(block, "\n"), blockAt)
+		if exhausted && (len(partial) == 0 || partial[len(partial)-1] != file) {
+			partial = append(partial, file)
+		}
+		for _, h := range found {
 			h.File = file
 			h.Declared = declared
 			hits = append(hits, h)
@@ -1065,7 +1243,7 @@ func parseDiff(diff []byte) ([]keyHit, int) {
 		}
 	}
 	flush()
-	return hits, added
+	return hits, added, partial
 }
 
 // hunkStart reads the first line number of the new side from a hunk

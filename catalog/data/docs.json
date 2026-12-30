@@ -76,10 +76,13 @@
     "vertical": "docs",
     "surface": "http",
     "auth_scheme": "bearer",
-    "probe_path": "/space-info",
+    "key_prefixes": [
+      "cap-api-"
+    ],
+    "probe_path": "/space/structures",
     "label": "Capacities",
-    "note": "Capacities' REST API with the access token generated in the desktop app under Settings. The token is the only credential Capacities issues, so it is revoked and reissued rather than narrowed.",
-    "doc": "https://docs.capacities.io/developer/api"
+    "note": "Capacities' REST API with an API token as a bearer token. Capacities also asks for an X-Capacities-Api-Version header on every request; send it from your client and it is forwarded unchanged, because picking a version for you would change what your request means. A token is bound to one space and its scopes are fixed when it is made.",
+    "doc": "https://developers.capacities.io/api/overview"
   },
   {
     "name": "raindrop",

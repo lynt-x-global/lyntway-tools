@@ -33,6 +33,12 @@ says what to do: remove it, rotate it, and store it with
   rules the Lyntway gateway applies — OpenAI, Anthropic, AWS, GitHub, Slack
   and Stripe prefixes, and the names a `.env` file gives them. No account,
   no token, no call to lyntway.com.
+- **An encoded key is still a key.** Like the gateway, the scan reads
+  through base64, hex, percent- and `\u`-escapes, zero-width characters,
+  lookalike letters, spaces inside a value and a key split across string
+  literals. The annotation sits on the line where the encoded value
+  starts and says what was undone: `OpenAI key (found after
+  base64-decoding)`.
 - **The value is never printed.** The annotation carries the file, the line,
   the provider and the last four characters, so the person reading it can
   tell which key without the log becoming another copy of it.

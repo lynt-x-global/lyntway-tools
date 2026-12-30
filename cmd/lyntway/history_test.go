@@ -249,45 +249,29 @@ func TestTheMCPToolLeadsWithAnIncompleteRead(t *testing.T) {
 	}
 }
 
-// The first thing somebody sees after installing has to mention the one
-// command that costs them nothing and shows them something.
+// The first thing somebody sees after installing has to tell them what
+// their coding agents have already seen.
 //
-// Not a style check. This command finds what has already happened, and
-// somebody who never learns it exists keeps the credential in forty
-// transcripts. The first-run report is the only place a new install is
-// read end to end.
-func TestFirstRunLeadsWithTheOneCommand(t *testing.T) {
-	var buf bytes.Buffer
-	old := stdout
-	stdout = &buf
-	defer func() { stdout = old }()
-
-	printFirstRun(firstRunReport{})
-	out := buf.String()
-
-	// `lyntway secure` leads, and it is the only line needed for this.
-	//
-	// This asserted "history before hook install" while those were two
-	// of five lines. They are one command now: secure does the look and
-	// the remedy behind a single question, so the contract is that it
-	// comes first — and that `history` is still offered, because a check
-	// that changes nothing is a different need.
-	if !strings.Contains(out, "lyntway secure") {
-		t.Fatalf("the first-run report does not offer `lyntway secure`:\n%s", out)
+// Not a style check. Somebody who never learns this exists keeps the
+// credential in forty transcripts. The first screen used to advertise
+// `lyntway history` for it and hope; it now does that read itself, so the
+// contract is that a key in an agent's transcript is counted on it.
+func TestFirstRunReadsTheAgentsOwnFiles(t *testing.T) {
+	historyHome(t, `{"content":"`+histAWSKey()+`"}`+"\n")
+	dir := t.TempDir()
+	out := captureStdout(t)
+	if err := firstRun(dir); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "lyntway history") {
-		t.Error("the report-only form is not offered")
+	if !strings.Contains(out.String(), "Found 1 key in 1 place: 1 in your coding agents' own files, 0 in this folder.") {
+		t.Fatalf("the key in the agent's transcript was not counted on the first screen:\n%s", out.String())
 	}
-	if strings.Index(out, "lyntway secure") > strings.Index(out, "lyntway history") {
-		t.Error("history is listed before secure; the one-command form should lead")
+	if strings.Contains(out.String(), histAWSKey()) {
+		t.Fatalf("the first screen printed the key:\n%s", out.String())
 	}
-	// And it must say it sends nothing and asks first, which is why
-	// somebody runs an unknown command against their own machine.
-	if !strings.Contains(out, "Sends nothing") {
-		t.Error("the line does not say it sends nothing")
-	}
-	if !strings.Contains(out, "asks before") {
-		t.Error("the line does not say it asks before changing anything")
+	s, ok := loadFirstScan()
+	if !ok || s.total() != 1 || s.Places != 1 {
+		t.Fatalf("the summary kept for login = %+v (found %v)", s, ok)
 	}
 }
 

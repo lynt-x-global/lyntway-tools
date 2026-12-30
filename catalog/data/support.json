@@ -163,5 +163,20 @@
     "label": "Freshservice",
     "note": "Freshservice with a personal API key as the basic-auth username; Freshservice's own documentation says any dummy password will do, so this entry sends none. Username-and-password basic authentication was withdrawn in 2023 and only the key works.",
     "doc": "https://api.freshservice.com/"
+  },
+  {
+    "name": "zendesk",
+    "label": "Zendesk",
+    "vertical": "support",
+    "surface": "http",
+    "url_template": "https://{subdomain}.zendesk.com/api/v2",
+    "template_field": "subdomain",
+    "template_hint": "the name in your Zendesk address — acme in acme.zendesk.com",
+    "auth_scheme": "basic",
+    "auth_user_field": "token_user",
+    "auth_user_hint": "your Zendesk sign-in email followed by /token, written exactly as jdoe@example.com/token",
+    "probe_path": "/tickets.json",
+    "doc": "https://developer.zendesk.com/api-reference/introduction/security-and-auth/",
+    "note": "Zendesk's Support API with an API token from Admin Center, which Zendesk reads as HTTP Basic: your email followed by /token as the username, and the token as the password. Zendesk now lists API tokens as deprecated in favour of OAuth access tokens; this entry carries an API token, and a helpdesk on its own host-mapped domain needs an upstream giving that address in full."
   }
 ]

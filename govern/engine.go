@@ -27,7 +27,11 @@ const EngineName = "lyntway-core"
 //
 // 0.2.0: detection reads through encodings and evasions (detect.ScanDecoded),
 // so the same content and ruleset can now yield findings 0.1.0 did not.
-const EngineVersion = "0.2.0"
+//
+// 0.2.1: a JSON string's escapes are decoded together with the plain words
+// either side of them, and a tenant's own terms (custom.*) are reported
+// from that view, so a phrase written partly in \u escapes is found.
+const EngineVersion = "0.2.1"
 
 // Component is one detection subsystem the engine is configured to use.
 //

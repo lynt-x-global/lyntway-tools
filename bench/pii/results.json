@@ -3,7 +3,7 @@
   "split": "test",
   "documents": 5594,
   "ruleset": "core-2026.12.25a",
-  "generated": "2026-12-25",
+  "generated": "2026-12-28",
   "labels": [
     {
       "label": "email",
@@ -357,19 +357,11 @@
       ]
     },
     {
-      "class": "secret.password",
+      "class": "pii.in_aadhaar",
       "count": 2,
       "examples": [
-        "ollsD and my password is [[Secure#1234.]] CSA: Gracias. I have cr",
-        ": LNichollsD - Password: [[Secure#1234]] - Full Name: Leigh Nicho"
-      ]
-    },
-    {
-      "class": "pii.us_ssn",
-      "count": 2,
-      "examples": [
-        "John A. Smith **SSN: [[123-45-6789]]** 2. Address: 123 Re",
-        "9 Fastighetsbeteckning: [[123-45-6789]] Fastighetsadress: Wilso"
+        "1*SU*Svenska Elhandel AB*[[990101111111]]\\r N3*Box 123\\r N4*07625*",
+        "en 1. Warenzeichen Nr.: [[302018000001]], Titel: „SmartFinance“"
       ]
     },
     {
@@ -381,46 +373,19 @@
       ]
     },
     {
-      "class": "pii.in_aadhaar",
+      "class": "pii.us_ssn",
       "count": 2,
       "examples": [
-        "1*SU*Svenska Elhandel AB*[[990101111111]]\\r N3*Box 123\\r N4*07625*",
-        "en 1. Warenzeichen Nr.: [[302018000001]], Titel: „SmartFinance“"
+        "John A. Smith **SSN: [[123-45-6789]]** 2. Address: 123 Re",
+        "9 Fastighetsbeteckning: [[123-45-6789]] Fastighetsadress: Wilso"
       ]
     },
     {
-      "class": "pii.passport_number",
-      "count": 1,
+      "class": "secret.password",
+      "count": 2,
       "examples": [
-        "08) and passport number ([[W6843547]]"
-      ]
-    },
-    {
-      "class": "pii.se_personnummer",
-      "count": 1,
-      "examples": [
-        "ivid 2021 Personnummer: [[19500209-0123]] Namn: Nathalie Gros-Fran"
-      ]
-    },
-    {
-      "class": "secret.sendgrid_key",
-      "count": 1,
-      "examples": [
-        "lder's API key shall be: [[SG.5C6IAET9XrCN2gxoUPoeDO.3n8aEoEYzsd-45jg5]]"
-      ]
-    },
-    {
-      "class": "pii.it_fiscal_code",
-      "count": 1,
-      "examples": [
-        "/01/1980 Codice fiscale: [[BNCHMR80A01G234Z]] Residenza attuale: Via V"
-      ]
-    },
-    {
-      "class": "pii.uk_nino",
-      "count": 1,
-      "examples": [
-        "tional Insurance Number: [[AB123456C]] Contact Address: 45, Bak"
+        "ollsD and my password is [[Secure#1234.]] CSA: Gracias. I have cr",
+        ": LNichollsD - Password: [[Secure#1234]] - Full Name: Leigh Nicho"
       ]
     },
     {
@@ -438,6 +403,41 @@
       ]
     },
     {
+      "class": "pii.in_pin",
+      "count": 1,
+      "examples": [
+        "al Payment: Postal Code: [[123456]] Taxable Assets: * Real"
+      ]
+    },
+    {
+      "class": "pii.it_fiscal_code",
+      "count": 1,
+      "examples": [
+        "/01/1980 Codice fiscale: [[BNCHMR80A01G234Z]] Residenza attuale: Via V"
+      ]
+    },
+    {
+      "class": "pii.passport_number",
+      "count": 1,
+      "examples": [
+        "08) and passport number ([[W6843547]]"
+      ]
+    },
+    {
+      "class": "pii.se_personnummer",
+      "count": 1,
+      "examples": [
+        "ivid 2021 Personnummer: [[19500209-0123]] Namn: Nathalie Gros-Fran"
+      ]
+    },
+    {
+      "class": "pii.uk_nino",
+      "count": 1,
+      "examples": [
+        "tional Insurance Number: [[AB123456C]] Contact Address: 45, Bak"
+      ]
+    },
+    {
       "class": "secret.http_authorization",
       "count": 1,
       "examples": [
@@ -445,10 +445,10 @@
       ]
     },
     {
-      "class": "pii.in_pin",
+      "class": "secret.sendgrid_key",
       "count": 1,
       "examples": [
-        "al Payment: Postal Code: [[123456]] Taxable Assets: * Real"
+        "lder's API key shall be: [[SG.5C6IAET9XrCN2gxoUPoeDO.3n8aEoEYzsd-45jg5]]"
       ]
     }
   ],

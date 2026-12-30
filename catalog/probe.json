@@ -1,0 +1,1914 @@
+{
+  "checked_at": "2026-12-29T19:30:44Z",
+  "entries": {
+    "adyen": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8d3d9692955cd16f"
+    },
+    "adyen-test": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "94d8b560b43e30ee"
+    },
+    "affinity": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "af3644e166d91136"
+    },
+    "ahasend": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "0d614bf28d4e2731"
+    },
+    "ahrefs": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e42110a89d9f33da"
+    },
+    "airbrake": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ca9bbacf04191c5b"
+    },
+    "airtable": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6ffc1764a3a30c21"
+    },
+    "airtable-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "02c34da98ca6f189"
+    },
+    "alertops": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f63e39715b7c3012"
+    },
+    "amplemarket": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ea77efd95218b0b9"
+    },
+    "anymailfinder": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b0304dafeeae831c"
+    },
+    "apify": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "39842f0204d6c4f5"
+    },
+    "apify-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "54564c79549b93e7"
+    },
+    "apitube": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8f872f77da36c8ab"
+    },
+    "apollo": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6524d64e0c297c35"
+    },
+    "appveyor": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1e4dcc935e6f0469"
+    },
+    "asana": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "86d81a25fc5c092b"
+    },
+    "ashby": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6d8a72e7d4a40741"
+    },
+    "astra": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8a96a8418a8fba8b"
+    },
+    "atlassian-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f0cb4eba54d5c6f3"
+    },
+    "attio": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "de2b02f487667bcf"
+    },
+    "avoma": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b5a396d219676408"
+    },
+    "axiom": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2518d8af4870b20b"
+    },
+    "azure-ai-search": {
+      "result": "skip",
+      "fingerprint": "9893ec0201addc5a"
+    },
+    "azure-openai": {
+      "result": "skip",
+      "fingerprint": "2b629d2002797d05"
+    },
+    "beehiiv": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "91a27f88a6d3f230"
+    },
+    "betterstack-telemetry": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "41b677b3ad94b750"
+    },
+    "betterstack-uptime": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "68fb3d9cff9c27f5"
+    },
+    "bird-eu1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2d47395b15a6ee59"
+    },
+    "bird-us1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8a9c7dd0bb1e0c07"
+    },
+    "bitbucket": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "16ab0b8064a0d67c"
+    },
+    "bitrise": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b307d6f5db51a3ac"
+    },
+    "bland": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8d90b9e5c65cf605"
+    },
+    "boldsign": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "633ddfb2306f8867"
+    },
+    "bonusly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9d5aa897efc7078b"
+    },
+    "braze": {
+      "result": "skip",
+      "fingerprint": "d513c8e7a5b8d7ed"
+    },
+    "braze-eu": {
+      "result": "skip",
+      "fingerprint": "cbba572966457d19"
+    },
+    "breakcold": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "39c6a9448c13f3e8"
+    },
+    "brevo": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "48699a64c970b134"
+    },
+    "brex": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9c878d1f1562a052"
+    },
+    "brightdata": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "abf4d1eb78e7f71b"
+    },
+    "browseai": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d30d94c48ddf1a3f"
+    },
+    "browser-use": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3bb2d03b309491a4"
+    },
+    "browserbase": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c51559a03163782b"
+    },
+    "buddy": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ec06a851e8fac4d5"
+    },
+    "buildkite": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "592eb49e3e4d1247"
+    },
+    "cal-com": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a317224a8615252b"
+    },
+    "calendly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "49d2b88a47443e62"
+    },
+    "capacities": {
+      "result": "fail",
+      "status": 404,
+      "fingerprint": "feb01681840316a6"
+    },
+    "capsule-crm": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8b1765edf6f29592"
+    },
+    "checkly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4704dc7cced2ffc4"
+    },
+    "checkr": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2618937d6c2484d9"
+    },
+    "checkr-staging": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "847c5643e2a79cf5"
+    },
+    "chili-piper": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "13a7ce19041d7192"
+    },
+    "circleci": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "dd158a075fd9199c"
+    },
+    "clerk": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "345a3d3f3dfaea2e"
+    },
+    "clickup": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5ca47bb70d58e418"
+    },
+    "clockify": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "775fc0d893540081"
+    },
+    "close": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3d1f1e9b2e3d3b12"
+    },
+    "cloudflare": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "543cc947a6d09fa8"
+    },
+    "cloudflare-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2273041cdbae2a36"
+    },
+    "cockroachdb": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3ee04b0adcec3b70"
+    },
+    "coda": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "fbdccbdb26255590"
+    },
+    "codeberg": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "67f20cf1b7683f41"
+    },
+    "codecov": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "172ce0ca63c56c5c"
+    },
+    "common-room": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "00bffb2d8b40d40b"
+    },
+    "connecteam": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "33b06a0690e96a9e"
+    },
+    "coresignal": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "fb87b20f1e11b674"
+    },
+    "couchbase-capella": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c021fbce0592cfd1"
+    },
+    "courier": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "5e86dbbccbe307cb"
+    },
+    "cratesio": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d1c40145f8bb79da"
+    },
+    "cronitor": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "40cdcadb84367cdd"
+    },
+    "customerio": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "042cc324d810fe93"
+    },
+    "customerio-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c19e8aeb1e207fda"
+    },
+    "d7networks": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1c015262d64a4d8a"
+    },
+    "daily": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a8ea06fca9cb350e"
+    },
+    "dash0-eu-central-1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1dac13b97ba849da"
+    },
+    "dash0-eu-west-1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b9d74e325bb5b9e3"
+    },
+    "dash0-europe-west4": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5e57c4c043351920"
+    },
+    "dash0-us-west-2": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b9d5bdf2cfdc4cd4"
+    },
+    "datadog-eu-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d4cf7112749778af"
+    },
+    "datadog-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cff3220d914f1669"
+    },
+    "dealfront": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "27395e682d7cc633"
+    },
+    "debugbear": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9ee12724c8103236"
+    },
+    "deepnote": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "02b7162e55203b06"
+    },
+    "denodeploy": {
+      "result": "fail",
+      "status": 404,
+      "fingerprint": "62fd7d0775781bb1"
+    },
+    "devrev": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8322011685e864b5"
+    },
+    "digitalocean": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bc205ab301f5a606"
+    },
+    "discord": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "30ddc8e0f4908d39"
+    },
+    "documenso": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9996d1199ffe7727"
+    },
+    "documenso-staging": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "20503eab066f8583"
+    },
+    "doppler": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5eb350da8c4e0e02"
+    },
+    "dremio": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4e45e438915b7e37"
+    },
+    "dremio-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e981ab2d58fc0cd4"
+    },
+    "drip": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d45b172c2254e899"
+    },
+    "dropbox-sign": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1c9e7396aa32308f"
+    },
+    "dune": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "61a55ce9b645e4bd"
+    },
+    "easypost": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "84af42305b928267"
+    },
+    "easyship": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b3dfdf66d7024025"
+    },
+    "ecwid": {
+      "result": "skip",
+      "fingerprint": "91a7e452257b509b"
+    },
+    "emailoctopus": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "154f3d6c51d563ed"
+    },
+    "everhour": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "135de15ace568908"
+    },
+    "exa": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4b2a2126506dda90"
+    },
+    "expo-push": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5f0a79810f06929d"
+    },
+    "factorial": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "0ee66fe89248dda9"
+    },
+    "fathom": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3da707cc7262c025"
+    },
+    "findymail": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "10165da46ea6bb25"
+    },
+    "firecrawl": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8f5912bd4091e465"
+    },
+    "firehydrant": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8761b6487f20d5bf"
+    },
+    "fly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "dd2c3e803e5e8abc"
+    },
+    "folk": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "419759cc2fe2fe08"
+    },
+    "follow-up-boss": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ce687504613a2b4d"
+    },
+    "formbricks": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d9fec6f699317979"
+    },
+    "forwardemail": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "509496fc91163801"
+    },
+    "fossa": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "63c45bf8fa3401cf"
+    },
+    "freshdesk": {
+      "result": "skip",
+      "fingerprint": "6ef648af79eb4859"
+    },
+    "freshservice": {
+      "result": "skip",
+      "fingerprint": "095919626f594a92"
+    },
+    "front": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bc50cd929d196094"
+    },
+    "gitbook": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "afc8c5a2a57e3991"
+    },
+    "gitea": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ff7a96998e2beb03"
+    },
+    "github": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d3beb3d31b8838f4"
+    },
+    "github-mcp": {
+      "result": "excused",
+      "status": 400,
+      "fingerprint": "d2cf003441dc0968"
+    },
+    "gitlab": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d9699bdcccdfb063"
+    },
+    "glide": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "261d03b5db8cf4ba"
+    },
+    "grafana-cloud": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "31aba99259990c8b"
+    },
+    "grafana-stack": {
+      "result": "skip",
+      "fingerprint": "8887730068cbe2bb"
+    },
+    "greenhouse": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "fde0512123e90313"
+    },
+    "grist": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a77b8a8b3c2efdc2"
+    },
+    "groove": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "51a397500d2845e5"
+    },
+    "growthbook": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "37cfe884af0501c2"
+    },
+    "gumlet": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2e0ea8b7b52eb3c7"
+    },
+    "harvest": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a2341edf13b0e0ab"
+    },
+    "hasdata": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "de94862da9ed7321"
+    },
+    "healthchecks": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "aaae188288fbdf8b"
+    },
+    "hetzner": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bf8d91c94061a019"
+    },
+    "hex": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "006d7c5ac96479c2"
+    },
+    "heyreach": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "227eb68d578cf76a"
+    },
+    "homebase": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8f8dd8f8c1a23106"
+    },
+    "honeybadger": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "b93594c241a0d85a"
+    },
+    "hookdeck": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ed23976329e316fd"
+    },
+    "hostinger": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cb9df095d032c4ec"
+    },
+    "hubspot": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6c1c27b058843039"
+    },
+    "huggingface-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f3c315aea9f5c9a9"
+    },
+    "humaans": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8511c68132c8625e"
+    },
+    "hund": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "376a36a70caccb1a"
+    },
+    "hunter": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "75d90062823b1ae7"
+    },
+    "hyperbrowser": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e3755b3b66ef4ded"
+    },
+    "ilert": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "49c84ad230227a88"
+    },
+    "imagekit": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "2210f071df99e79a"
+    },
+    "imgix": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "45fe366beda7790c"
+    },
+    "incident-io": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "7534eb8b1fe5856f"
+    },
+    "insightly": {
+      "result": "skip",
+      "fingerprint": "51222991770b253e"
+    },
+    "instantly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d6ca22718b993f46"
+    },
+    "instatus": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a594d560687067b9"
+    },
+    "intercom": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "be2c1d2efc29a305"
+    },
+    "intercom-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2d31836ec9ea4de1"
+    },
+    "intercom-eu-mcp": {
+      "result": "excused",
+      "status": 200,
+      "fingerprint": "0a13ff7b357b0c23"
+    },
+    "intercom-mcp": {
+      "result": "excused",
+      "status": 200,
+      "fingerprint": "f3c7d2c96bbc7ee0"
+    },
+    "ionos": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "09e9bdad559ead9f"
+    },
+    "jina-reader": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "507d6b4c2bcc7b97"
+    },
+    "jina-search": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "783f45bb278df004"
+    },
+    "jira": {
+      "result": "skip",
+      "fingerprint": "385926e39bc05bcf"
+    },
+    "jotform": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ed27206e34626d6b"
+    },
+    "jsr": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6da01a1a17da0bdc"
+    },
+    "katana": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b8faaececd1c9e2e"
+    },
+    "keap": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1c624ac791e0557c"
+    },
+    "kernel": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2fc9cbb62831ad31"
+    },
+    "keycdn": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d707588fb5586188"
+    },
+    "kit": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "951a306fd05fe3a5"
+    },
+    "knock": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a7f253a0e0527005"
+    },
+    "kombo": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b7963954d9fd64ec"
+    },
+    "koyeb": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e7fb4bda75c7ee47"
+    },
+    "kustomer": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f365b46f396a4545"
+    },
+    "latitudesh": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "5da9db3972323389"
+    },
+    "lattice": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2735c3a578b4c654"
+    },
+    "lattice-emea": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "27f2c29e49e82331"
+    },
+    "launchdarkly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d2b804d40ffabc6a"
+    },
+    "launchdarkly-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "28ffea03a961cc83"
+    },
+    "leadmagic": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a13c3ec2e18d4bdc"
+    },
+    "lemonsqueezy": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3fdb1e758fdbed10"
+    },
+    "lever": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "1fae757312354ed0"
+    },
+    "line": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f485ec7653b197e4"
+    },
+    "linear": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c5d61f0e61070de2"
+    },
+    "linear-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3b14398574bc2b0f"
+    },
+    "linkup": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f09b49a949616f33"
+    },
+    "linode": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "7d227682517803b2"
+    },
+    "loops": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6cf0633397d014a4"
+    },
+    "loyverse": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4569e2d919531c3a"
+    },
+    "mailchimp": {
+      "result": "skip",
+      "fingerprint": "341ec072b7fe038d"
+    },
+    "mailersend": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "44b7c58461d0c027"
+    },
+    "mailgun": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e799187f62fff019"
+    },
+    "mailgun-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "fac1276851a65f47"
+    },
+    "mailshake": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "0891e7d5c90f328b"
+    },
+    "meistertask": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6d646f3efd9214c9"
+    },
+    "merge": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "46261e103caa1fbb"
+    },
+    "mergify": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "00ce04b7d1007e95"
+    },
+    "missive": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b5c1e16aa05c65ba"
+    },
+    "monday": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e8d8d351636fffe1"
+    },
+    "monday-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "71bdbbc58f960e5a"
+    },
+    "motherduck": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "873bae6fba32c877"
+    },
+    "motion": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9e87e14e42f6756b"
+    },
+    "n8n": {
+      "result": "skip",
+      "fingerprint": "1e16bb4a60b0c413"
+    },
+    "neon": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "7b82aab815ac4185"
+    },
+    "neon-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5c32b813fc5a868d"
+    },
+    "netdata": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6403252568bc7828"
+    },
+    "netlify": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "74742ebd93fd8bf4"
+    },
+    "newrelic": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6fcacdc7d2f902e4"
+    },
+    "newrelic-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "291ff61752d58e12"
+    },
+    "newsapi": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b3d13418f98f3983"
+    },
+    "ngrok": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "ff641abbd50841d5"
+    },
+    "nocodb": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "414cb8ad5f5b6f39"
+    },
+    "nodeping": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "654cb4d9f5092fed"
+    },
+    "northflank": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cc20108f6befdf9c"
+    },
+    "notion": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ac6a76344e8a599d"
+    },
+    "notte": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ed9fed4a2cbf2dd8"
+    },
+    "novu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f879313d8a4123a7"
+    },
+    "novu-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3cf6b151123eeb3b"
+    },
+    "npm": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a9b260393c07bb11"
+    },
+    "ohdear": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d341ed5838e8ed92"
+    },
+    "onfleet": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cf76558e8ed0a19e"
+    },
+    "overloop": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "72a54d96e3af42fc"
+    },
+    "paddle": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "e622a49d9a1bed56"
+    },
+    "paddle-sandbox": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "3ae030c3107eab8f"
+    },
+    "paperform": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "61c7cbc553d83624"
+    },
+    "parallel": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bdfb05c20f27749a"
+    },
+    "people-data-labs": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cbc6b3b99319d620"
+    },
+    "perigon": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c891a545dc5a1f3a"
+    },
+    "perplexity": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bf941b9beedcfb95"
+    },
+    "perplexity-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "10f7a3f46749c0dd"
+    },
+    "persona": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "04c3794a3a0a1f61"
+    },
+    "pinata": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bd721a5bebe49da4"
+    },
+    "pinecone": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9248cba4e5a93f46"
+    },
+    "pingdom": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c8dc3dcb9562003c"
+    },
+    "pinpoint": {
+      "result": "skip",
+      "fingerprint": "a1a1a6351dd1ecda"
+    },
+    "plain": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "00c391577348ed2a"
+    },
+    "plane": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "d38459343293735b"
+    },
+    "planetscale": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f569f758bef3fc3a"
+    },
+    "plausible": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "39f71ac31c75b9e9"
+    },
+    "posthog": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ed849f21d0691c9e"
+    },
+    "posthog-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4f42548da0427491"
+    },
+    "posthog-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e94736afc6be34cc"
+    },
+    "postman": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e7c1ec12d2fb624d"
+    },
+    "postman-eu-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4565d3b8b2b6de17"
+    },
+    "postman-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b3c43a83dc10e480"
+    },
+    "postmark": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2b9a03b4be3ede36"
+    },
+    "postmark-account": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a5e6ed2d8b10e975"
+    },
+    "postscript": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "16d0515709ca0530"
+    },
+    "printful": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e5c6a7b3db595904"
+    },
+    "printify": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ba7063adbc3cc600"
+    },
+    "prisma": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5cbca28d7a8a047b"
+    },
+    "process-street": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "24e559e997f9da3c"
+    },
+    "prodigi": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "da0a24f28b13307b"
+    },
+    "pylon": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5191fe49ea38328b"
+    },
+    "pylon-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ca8e1854040589fd"
+    },
+    "quay": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "498d020875f851eb"
+    },
+    "quip": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "45b1f55e254f7542"
+    },
+    "raindrop": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e8c414c75d4c84b5"
+    },
+    "raygun": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c55034f3e31cb6d9"
+    },
+    "readme": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6b6ff26928dc4bac"
+    },
+    "readthedocs": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6a7316819e4deac2"
+    },
+    "readwise": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d54e98545be6d30b"
+    },
+    "recall-ap-northeast-1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a0647bcd34feb63f"
+    },
+    "recall-eu-central-1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b6e28c3fca2ade3e"
+    },
+    "recall-us-east-1": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6076135d690702c6"
+    },
+    "recall-us-west-2": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bd9e995e26274be9"
+    },
+    "recruitee": {
+      "result": "skip",
+      "fingerprint": "751b35526e2f7712"
+    },
+    "render": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c21faa6a6ff37bf6"
+    },
+    "reply-io": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "43f74d72fb8e28c1"
+    },
+    "resend": {
+      "result": "excused",
+      "status": 400,
+      "fingerprint": "bc7e852b489ed218"
+    },
+    "retell": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9b97448bf39b3d7c"
+    },
+    "retool": {
+      "result": "skip",
+      "fingerprint": "034488924c10b2c0"
+    },
+    "rippling": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2702c8d005c78a8a"
+    },
+    "rocketreach": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "003055bfb47e62ef"
+    },
+    "rootly": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1ce71bb5d050abeb"
+    },
+    "rubygems": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "24f17c9f25455e19"
+    },
+    "runpod": {
+      "result": "fail",
+      "fingerprint": "ba398825a9f52957"
+    },
+    "salesflare": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3e75b5567ec9bd63"
+    },
+    "salesloft": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "93c56c0e9b4691e9"
+    },
+    "sanity-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d3afd582eea30b14"
+    },
+    "savvycal": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "14778411868196ee"
+    },
+    "scrapingant": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "4ffd7eced88fff1b"
+    },
+    "scrapingbee": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "91112f6aec6b743b"
+    },
+    "search1api": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b077e55301c466b9"
+    },
+    "searchapi": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d2ea0dfd762c16ac"
+    },
+    "segment": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "117c068ecaf326d5"
+    },
+    "segment-eu": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "9b00499ce319afb3"
+    },
+    "semanticscholar": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "2b85b88454912a64"
+    },
+    "semgrep": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "0e056113b546d259"
+    },
+    "sendgrid": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "62bb2e500923e721"
+    },
+    "sentry": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1d4d8c8399034c5c"
+    },
+    "sentry-de": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3ff87b308ce099e9"
+    },
+    "sentry-us": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e23f7899674faec0"
+    },
+    "ship24": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "210f42956d6a0434"
+    },
+    "shipbob": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "eb0fc09e6caad457"
+    },
+    "shipengine": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "97066e01c93e7cb6"
+    },
+    "shipstation": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e9ea3d6a7a7f3214"
+    },
+    "shortio-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d102dd2ddcd0eb5f"
+    },
+    "signaturit": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9581a976b1e671cd"
+    },
+    "signaturit-sandbox": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a3f24f4463786c2e"
+    },
+    "signwell": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "191b3d9b893fc065"
+    },
+    "singlestore": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "88960e0751242236"
+    },
+    "skyvern": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "579892710ba06508"
+    },
+    "slack": {
+      "result": "excused",
+      "status": 200,
+      "fingerprint": "f26bea52e67ff6db"
+    },
+    "slite": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8881248ab6802bc8"
+    },
+    "smile": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1eaf4da0f014a891"
+    },
+    "smsapi": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d49474fd0a43a4c6"
+    },
+    "snipcart": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2188433192208a24"
+    },
+    "snyk": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4e8e45798d8f16a0"
+    },
+    "socketdev": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "661c7649453791fe"
+    },
+    "solarwinds-ap01": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2cbbb4570b9d8ede"
+    },
+    "solarwinds-eu01": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "375a247212a5eca4"
+    },
+    "solarwinds-na01": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3aabee0ed38890cd"
+    },
+    "solarwinds-na02": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "df2e2a93fd95ba23"
+    },
+    "sonarcloud": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "8fc09d8bb55f75cf"
+    },
+    "sourcegraph": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "123c33ebec97fb29"
+    },
+    "sparkpost": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "0352d9f1e2a322de"
+    },
+    "sparkpost-eu": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "92a116d5a7163900"
+    },
+    "speedcurve": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4a4b03212c5c1dec"
+    },
+    "spider": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "58f321929ff9bb1d"
+    },
+    "spike": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ab8a2b81eb1d6746"
+    },
+    "split": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "dd8d2328fd79fbd1"
+    },
+    "spoke": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "61c98acf6c255bca"
+    },
+    "square": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "db8b852a02ed7bea"
+    },
+    "square-sandbox": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6d91ad19c930181f"
+    },
+    "stitch": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a76c769ff343fdf5"
+    },
+    "streak": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4af47e256df6135c"
+    },
+    "stripe": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4734698febc88425"
+    },
+    "supabase": {
+      "result": "skip",
+      "fingerprint": "1b88985620da1a14"
+    },
+    "supabase-management": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "db94f7e9a7234452"
+    },
+    "supabase-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "83d67b3493bc8299"
+    },
+    "surfe": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "aed904650060e1d7"
+    },
+    "surveymonkey": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "38699df094c9c3d9"
+    },
+    "svix": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "dae78eb4c7352584"
+    },
+    "synthflow": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c1daaaaedf6937f8"
+    },
+    "tailscale": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4559899c1fe7ed30"
+    },
+    "talentlms": {
+      "result": "skip",
+      "fingerprint": "2c42712e5712384b"
+    },
+    "tally": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "73bfcfc847e37c24"
+    },
+    "taskade": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d7daaa3306d11278"
+    },
+    "tavily": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1673e21f33067d0a"
+    },
+    "teable": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b888d459b87a9041"
+    },
+    "teachable": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "05d6c2dc522ad877"
+    },
+    "telnyx": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2c8d5cf0f938cbc2"
+    },
+    "telnyx-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "275f28ed5bbb8b33"
+    },
+    "terraform": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2e8803bd5b99e38b"
+    },
+    "timecamp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cdfde74e7d6ec33b"
+    },
+    "timely": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "133a2b2f37f638ae"
+    },
+    "timetastic": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "4bb824ea8393b18c"
+    },
+    "tinybird": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "1519910df6602a51"
+    },
+    "todoist": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "ef54dee9b07221c1"
+    },
+    "trengo": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "89886b743e1461ec"
+    },
+    "turso": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e4a932f8a75da4e2"
+    },
+    "twenty": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "cc7c2ac683402c43"
+    },
+    "twilio": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "6b504290bc61850c"
+    },
+    "typeform": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "2ffbd0d94a1b5f47"
+    },
+    "typesense-cloud": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "1b289a9cfaa15f01"
+    },
+    "umami": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "d53684ae89cd2cde"
+    },
+    "unthread": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "27dae452cbc32175"
+    },
+    "updown": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "b7c94b4502b33035"
+    },
+    "uplead": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "1ae9921700251a24"
+    },
+    "uploadthing": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "a7c135bac1aecb59"
+    },
+    "uptimerobot": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "0a29a1e5605153c5"
+    },
+    "val": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "27f02472f830db75"
+    },
+    "vapi": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3e429cc5275b9a5d"
+    },
+    "vectara": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5adf53b3c442670d"
+    },
+    "veeqo": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "e9bfbc2094c1e980"
+    },
+    "vercel": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "544dbf15570eab11"
+    },
+    "vultr": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "9f696da1dc9ecf32"
+    },
+    "webex": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "56e1dda658c9919b"
+    },
+    "webflow": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "f8f2abf2dc012c3c"
+    },
+    "whatsapp-cloud": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "feb56e7a6cd2e3d0"
+    },
+    "whereby": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "3b8d5b556646f08e"
+    },
+    "windmill": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "36d93893511dc696"
+    },
+    "wise": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "0ddfee5cbd15872b"
+    },
+    "wise-sandbox": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "5e6d6013ddfd13c5"
+    },
+    "wiza": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "36fa7b94ae7a663d"
+    },
+    "woodpecker": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2ea618a75e034844"
+    },
+    "workable": {
+      "result": "skip",
+      "fingerprint": "60535589ab9d53d8"
+    },
+    "wrike": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "c255a049dd76d7e1"
+    },
+    "x-api": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "2b696fb1a12c717d"
+    },
+    "youcom": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "21b6c903d2c9a2bf"
+    },
+    "youtrack": {
+      "result": "skip",
+      "fingerprint": "57562066e77bb2c6"
+    },
+    "zapier-mcp": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "bdb778def6b4cdac"
+    },
+    "zapsign": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "57cf800ecd361865"
+    },
+    "zendesk": {
+      "result": "skip",
+      "fingerprint": "cd32e77a62e5fa14"
+    },
+    "zilliz": {
+      "result": "pass",
+      "status": 401,
+      "fingerprint": "076daa9665d7ef87"
+    },
+    "zotero": {
+      "result": "pass",
+      "status": 403,
+      "fingerprint": "4bedee613bf83f31"
+    }
+  }
+}

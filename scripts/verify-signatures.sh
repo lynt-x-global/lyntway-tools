@@ -175,7 +175,19 @@ for archive in lyntway_*.tar.gz lyntway_*.zip; do
         unchecked=$((unchecked + 1))
         continue
       fi
-      for bin in "$d"/*; do check_macos_bin "$archive" "$bin"; done
+      for bin in "$d"/*; do
+        # The archives carry LICENSE and THIRD_PARTY_NOTICES.md beside the
+        # binaries from v0.17.0, because Go's BSD licence asks that a binary
+        # distribution reproduce its notice. They are text, never signed, and
+        # the v0.17.0 run failed on both as "claims signed and does not
+        # verify". They are skipped by exact name and nothing else is: a
+        # stray file of any other name is still checked, and an unsigned
+        # binary still fails however the archive is laid out.
+        case "$(basename "$bin")" in
+          LICENSE|THIRD_PARTY_NOTICES.md) continue ;;
+        esac
+        check_macos_bin "$archive" "$bin"
+      done
       ;;
     *_windows_*)
       if command -v osslsigncode >/dev/null 2>&1; then
